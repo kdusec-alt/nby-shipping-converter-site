@@ -1,0 +1,79 @@
+[
+  {
+    "version": "2.1.17 Beta",
+    "buildId": "shipping-2.1.17-beta1",
+    "added": {
+      "zh": [
+        "顯示部署資訊與版本歷史。"
+      ],
+      "en": [
+        "Displays deployment information and version history."
+      ],
+      "vi": [
+        "Hiển thị thông tin triển khai và lịch sử phiên bản."
+      ]
+    },
+    "fixed": {
+      "zh": [
+        "當來源提供 Pickup Date 時，Report date 依其所屬週六計算。"
+      ],
+      "en": [
+        "When a pickup date is provided, the report date is the Saturday of that week."
+      ],
+      "vi": [
+        "Khi có ngày lấy hàng, ngày báo cáo là thứ Bảy của tuần đó."
+      ]
+    },
+    "limits": {
+      "zh": [
+        "Orders Update 跨日來源篩選尚未完成；未確認實際交運不會自動更新出貨數。",
+        "批次保存、AWB 自動對照及完整 Golden Sample 驗收仍待完成。"
+      ],
+      "en": [
+        "Cross-day Orders Update selection remains incomplete; unconfirmed handovers do not update actual shipments.",
+        "Batch persistence, automated AWB mapping and complete Golden Sample certification remain pending."
+      ],
+      "vi": [
+        "Chọn nguồn Orders Update khác ngày chưa hoàn tất; bàn giao chưa xác nhận không cập nhật số lượng thực tế.",
+        "Lưu lô, đối chiếu AWB tự động và nghiệm thu Golden Sample đầy đủ vẫn đang chờ."
+      ]
+    }
+  },
+  {
+    "version": "2.1.16 Beta",
+    "buildId": "shipping-2.1.16-beta1",
+    "added": {
+      "zh": [
+        "分開記錄交運未確認與型體待對照。"
+      ],
+      "en": [
+        "Separates unconfirmed handovers from pending product mappings."
+      ],
+      "vi": [
+        "Tách việc chưa xác nhận bàn giao khỏi việc chờ đối chiếu mẫu."
+      ]
+    },
+    "fixed": {
+      "zh": [
+        "未確認型體不再阻止整份 Shipping Status 產出。"
+      ],
+      "en": [
+        "An unmapped product no longer blocks the entire Shipping Status workbook."
+      ],
+      "vi": [
+        "Mẫu chưa đối chiếu không còn chặn toàn bộ báo cáo Shipping Status."
+      ]
+    },
+    "limits": {
+      "zh": [
+        "尚未接入逐筆實際交運證據。"
+      ],
+      "en": [
+        "Per-order actual handover evidence is not yet integrated."
+      ],
+      "vi": [
+        "Chưa tích hợp bằng chứng bàn giao thực tế theo từng đơn."
+      ]
+    }
+  }
+]

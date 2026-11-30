@@ -62,5 +62,12 @@ function reconcile({fc,sap,stock,ups,sf,awb,date,cleanDate}){
  });
  return {orders,upsRows,sfRows,anomalies};
 }
-const api={key,val,qty,unique,carrier,reconcile};root.NBYEngine=api;if(typeof module!=='undefined')module.exports=api;
+function weekEndingSaturday(date){
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(date||''))return '';
+ const d=new Date(date+'T00:00:00Z');
+ if(!Number.isFinite(d.getTime())||d.toISOString().slice(0,10)!==date)return '';
+ d.setUTCDate(d.getUTCDate()+((6-d.getUTCDay()+7)%7));return d.toISOString().slice(0,10);
+}
+const api={key,val,qty,unique,carrier,reconcile,weekEndingSaturday};root.NBYEngine=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof window!=='undefined'?window:globalThis);
+
