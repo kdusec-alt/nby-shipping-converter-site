@@ -9,9 +9,10 @@ const unique=rows=>[...new Map(rows.map(r=>[signature(r),r])).values()];
 const index=(rows,fn)=>{const m=new Map();for(const r of rows){const k=key(fn(r));if(k)m.set(k,[...(m.get(k)||[]),r]);}return m;};
 const carrier=s=>/UPS/.test(key(s))?'UPS':/BAOZUN|BAOTONG|^SF\b|順豐/.test(key(s))?'SF':'UNKNOWN';
 const sum=(rows,column)=>{const ns=rows.map(r=>qty(val(r,column)));return rows.length&&ns.every(n=>n!==null)?ns.reduce((a,b)=>a+b,0):'';};
-function reconcile({fc,sap,stock,ups,sf,awb,date,cleanDate}){
+function reconcile({fc,sap,stock,ups,sf,awb,td=[],cps=[],date,cleanDate}){
  const anomalies=[];const add=(severity,category,id,detail)=>anomalies.push({嚴重度:severity,異常類型:category,工單或Tracking:id,說明:detail});
  const sapIndex=index(unique(sap),r=>val(r,'Customer Reference')),stockIndex=index(unique(stock),r=>val(r,'SD Document')),awbIndex=index(unique(awb),r=>val(r,'OrderNumber'));
+ const tdIndex=index(unique(td),r=>val(r,'OrderNumber'));const cpsIndex=index(unique(cps),r=>val(r,'Customer Reference'));
  const groups=index(fc,r=>val(r,'Work Order Nbr'));const orders=[];
  for(const row of fc)if(!key(val(row,'Work Order Nbr')))add('高','FC 缺少 Work Order Nbr','', '未納入工單統計；原始列保留於匯出明細');
  for(const [wo,raw] of groups){
@@ -25,18 +26,28 @@ function reconcile({fc,sap,stock,ups,sf,awb,date,cleanDate}){
   const stockRows=sapDoc?(stockIndex.get(sapDoc)||[]).filter(st=>sr.some(s=>
     (!val(s,'Material')||key(val(st,'Material'))===key(val(s,'Material')))&&(!val(s,'Item (SD)','SD Item','Item')||key(val(st,'Item (SD)','SD Item','Item'))===key(val(s,'Item (SD)','SD Item','Item'))))):[];
   const tracks=[...new Set(rows.map(x=>key(val(x,'Tracking Number'))))];const track=tracks.length===1?tracks[0]:'';
-  const shipper=val(r,'Shipper'),c=carrier(shipper);const ar=awbIndex.get(wo)||[],av=[...new Set(ar.map(x=>key(val(x,'ConsolidationShipmentId'))).filter(Boolean))];
-  const awbValue=av.length===1?val(ar[0],'ConsolidationShipmentId'):'';if(av.length>1)add('高','AWB 對照衝突',wo,'同 OrderNumber 有多個 ConsolidationShipmentId');
+  const shipper=val(r,'Shipper'),c=carrier(shipper);
+  const generic=(awbIndex.get(wo)||[]).filter(x=>!val(x,'TrackingNumber')||key(val(x,'TrackingNumber'))===track);
+  const tdForOrder=c==='UPS'&&!ambiguous?(tdIndex.get(wo)||[]).filter(x=>cleanDate(val(x,'Shipdate'))===date):[];
+  const tdMismatch=tdForOrder.some(x=>!track||key(val(x,'TrackingNumber'))!==track);
+  if(tdMismatch)add('中','TD Tracking 不一致',wo,'Nike TD 與 FC 的 Tracking 不一致，TD AWB 保留待確認');
+  const matchingTD=!tdMismatch&&track?tdForOrder:[];
+  const ar=[...generic,...matchingTD],av=[...new Set(ar.map(x=>key(val(x,'ConsolidationShipmentId'))).filter(x=>x&&!/^(?:#?N\/A|#REF!|#VALUE!|#DIV\/0!|#NAME\?|#NUM!|#NULL!)$/.test(x)))];
+  const awbValue=av.length===1?val(ar.find(x=>key(val(x,'ConsolidationShipmentId'))===av[0]),'ConsolidationShipmentId'):'';if(av.length>1)add('高','AWB 對照衝突',wo,'同工單與 Tracking 有不同 AWB；不自動選取');
+  const cpsRows=sapDoc?(cpsIndex.get(wo)||[]).filter(x=>key(val(x,'SD Document'))===sapDoc):[];
+  const one=field=>{const vs=[...new Set(cpsRows.map(x=>key(val(x,field))).filter(Boolean))];return vs.length===1?vs[0]:'';};
+  const delivery=one('Delivery'),billing=one('Billing Document');
+  const awbSource=awbValue&&matchingTD.some(x=>key(val(x,'ConsolidationShipmentId'))===key(awbValue))?'Nike TD Manifest':awbValue?'AWB Map':'';const awbSourceFiles=[...new Set(matchingTD.filter(x=>key(val(x,'ConsolidationShipmentId'))===key(awbValue)).map(x=>val(x,'__sourceFile')).filter(Boolean))];
   const ur=c==='UPS'&&!ambiguous?ups.filter(x=>key(val(x,'Tracking Number'))===track&&track):[];
   const fr=c==='SF'&&!ambiguous?sf.filter(x=>key(val(x,'Work Order Number','Work Order Nbr'))===wo):[];
-  const dates=[...new Set(rows.map(x=>cleanDate(val(x,'Manifest Scan Date'))).filter(Boolean))];const o={wo,fcDate:dates.length===1?dates[0]:dates.join(', '),shipper,carrier:c,track,sapDoc,confirmedQty:sapDoc?sum(sr,'Confirmed Quantity'):'',pairQty:sapDoc&&sr.length&&sr.every(x=>{const own=key(val(x,'Unit of Measure','Sales Unit','Base Unit of Measure'));const matching=stockRows.filter(st=>key(val(st,'Material'))===key(val(x,'Material'))&&(!val(x,'Item (SD)','SD Item','Item')||key(val(st,'Item (SD)','SD Item','Item'))===key(val(x,'Item (SD)','SD Item','Item'))));const unit=own||((matching.length&&matching.every(st=>key(val(st,'Base Unit of Measure'))==='PAA'))?'PAA':'');return unit==='PAA';})&&sr.every(x=>true&&qty(val(x,'Confirmed Quantity'))!==null&&qty(val(x,'Confirmed Quantity'))>=0)?sum(sr,'Confirmed Quantity'):null,sapRows:sr,mbDoc:stockRows.length?sapDoc:'',sapMatch:!!sapDoc,stockMatch:!!stockRows.length,upsCount:ur.length,upsMatch:!!ur.length,awb:awbValue,sfRows:fr,source:r,sourceRows:rows,stockRows,ambiguous};orders.push(o);
+  const dates=[...new Set(rows.map(x=>cleanDate(val(x,'Manifest Scan Date'))).filter(Boolean))];const o={wo,fcDate:dates.length===1?dates[0]:dates.join(', '),shipper,carrier:c,track,sapDoc,confirmedQty:sapDoc?sum(sr,'Confirmed Quantity'):'',pairQty:sapDoc&&sr.length&&sr.every(x=>{const own=key(val(x,'Unit of Measure','Sales Unit','Base Unit of Measure'));const matching=stockRows.filter(st=>key(val(st,'Material'))===key(val(x,'Material'))&&(!val(x,'Item (SD)','SD Item','Item')||key(val(st,'Item (SD)','SD Item','Item'))===key(val(x,'Item (SD)','SD Item','Item'))));const unit=own||((matching.length&&matching.every(st=>key(val(st,'Base Unit of Measure'))==='PAA'))?'PAA':'');return unit==='PAA';})&&sr.every(x=>true&&qty(val(x,'Confirmed Quantity'))!==null&&qty(val(x,'Confirmed Quantity'))>=0)?sum(sr,'Confirmed Quantity'):null,sapRows:sr,mbDoc:stockRows.length?sapDoc:'',sapMatch:!!sapDoc,stockMatch:!!stockRows.length,upsCount:ur.length,upsMatch:!!ur.length,upsStatus:c!=='UPS'?'NOT_APPLICABLE':!ups.length?'SOURCE_MISSING':ur.length?'MATCHED':'PENDING_REVIEW',awb:awbValue,awbSource,awbSourceFiles,tdRows:matchingTD,cpsRows,delivery,billing,sfRows:fr,source:r,sourceRows:rows,stockRows,ambiguous};orders.push(o);
   if(!o.sapMatch)add('高','FC 工單缺少 SAP ZRSD1019',wo,'找不到唯一可用的 SAP 對照');
   if(o.sapMatch&&!o.stockMatch)add('中','SAP 訂單缺少 MB52 庫存紀錄',wo,'文件／物料／項次沒有庫存明細；不減少實際出貨');
   if(!track)add('中','FC 缺少 Tracking Number',wo,'追蹤號缺漏或同工單有多個追蹤號');
   // Blank AWB is not an exception until applicability is configured.
   if(c==='UNKNOWN')add('高','未辨識物流公司',wo,String(shipper));
-  if(c==='UPS'&&!ur.length)add('中','FC Tracking 未出現在 UPS',wo,track);
-  if(c==='SF'&&!fr.length)add('中','FC 工單未出現在 SF',wo,'SF 樣本可能不完整');
+  if(c==='UPS'&&ups.length&&!ur.length)add('低','UPS 工單待核對',wo,'未在匯入的 UPS 紀錄找到；來源完整性未確認');
+  if(c==='SF'&&sf.length&&!fr.length)add('低','SF 工單待核對',wo,'未在匯入的 SF 紀錄找到；來源完整性未確認');
  }
  const ft=index(orders,o=>o.track);for(const [t,os] of ft)if(os.length>1)add('中','FC Tracking 重複',t,`${os.length} 個工單共用追蹤號，需確認包裹粒度`);
  const upsIndex=index(ups,r=>val(r,'Tracking Number'));
@@ -62,12 +73,37 @@ function reconcile({fc,sap,stock,ups,sf,awb,date,cleanDate}){
  });
  return {orders,upsRows,sfRows,anomalies};
 }
+function parseBookingBody(body){
+ const tokens=String(body||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+ const from=tokens.findIndex(x=>/^SHIP\s+TO$/i.test(x)),trackHeader=tokens.findIndex((x,i)=>i>from&&/^TRACK\s*#$/i.test(x));
+ if(from<0||trackHeader<0||trackHeader-from>3)return [];
+ const quantityHeader=tokens.findIndex((x,i)=>i>trackHeader&&/^QUANTITY$/i.test(x));
+ if(quantityHeader<0||quantityHeader-trackHeader>3)return [];
+ const end=tokens.findIndex((x,i)=>i>quantityHeader&&/^TOTAL$/i.test(x));if(end<0)return [];
+ const rows=[];for(let i=quantityHeader+1;i<end-2;i++){
+  const dest=tokens[i],track=tokens[i+1],quantity=qty(tokens[i+2]);
+  if(!/^(?:\d{8,16}|1Z[A-Z0-9]{10,})$/i.test(track)||quantity===null||quantity<0||!/^\w[\w -]{0,30}$/.test(dest))continue;
+  rows.push({'Booking Track':track,'Quantity':quantity,'Destination':dest});i+=2;
+ }
+ return rows;
+}
+function bookingReconciliation(booking,orders){
+ const byTrack=index(booking,r=>val(r,'Booking Track'));
+ return [...byTrack].map(([track,rows])=>{
+  const eligible=orders.filter(o=>o.awbSource==='Nike TD Manifest'&&key(o.awb)===track);
+  const verified=eligible.length>0&&eligible.every(o=>Number.isFinite(o.pairQty));
+  const booked=rows.length===1?qty(val(rows[0],'Quantity')):null;
+  const pairs=verified?eligible.reduce((n,o)=>n+o.pairQty,0):null;
+  return {'Booking Track':track,'Booking Quantity':booked??'','Planned Pickup Date':rows.length===1?val(rows[0],'Planned Pickup Date'):'','Source File':rows.length===1?val(rows[0],'__sourceFile'):'','Source Sheet':rows.length===1?val(rows[0],'__sourceSheet'):'','Matched Work Orders':eligible.length,'Verified PAA':pairs??'','Status':rows.length!==1?'DUPLICATE BOOKING TRACK':booked===null?'QUANTITY UNKNOWN':pairs===null?'PENDING TD OR PAA':booked===pairs?'MATCHED - PLANNED':'QUANTITY DIFFERENCE - REVIEW'};
+ });
+}
 function weekEndingSaturday(date){
  if(!/^\d{4}-\d{2}-\d{2}$/.test(date||''))return '';
  const d=new Date(date+'T00:00:00Z');
  if(!Number.isFinite(d.getTime())||d.toISOString().slice(0,10)!==date)return '';
  d.setUTCDate(d.getUTCDate()+((6-d.getUTCDay()+7)%7));return d.toISOString().slice(0,10);
 }
-const api={key,val,qty,unique,carrier,reconcile,weekEndingSaturday};root.NBYEngine=api;if(typeof module!=='undefined')module.exports=api;
+const api={key,val,qty,unique,carrier,reconcile,weekEndingSaturday,parseBookingBody,bookingReconciliation};root.NBYEngine=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof window!=='undefined'?window:globalThis);
+
 
