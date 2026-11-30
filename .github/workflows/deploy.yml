@@ -16,12 +16,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
       - run: npm ci
       - run: npm test
+      - run: node scripts/verify-history.cjs
       - run: node --test tests/week-ending.test.cjs
       - run: node --check app.js && node --check engine.js && node --check templates.js && node --check version-panel.js
       - run: node scripts/build-release.cjs
