@@ -27,7 +27,7 @@
 
     <section class="upload-panel">
       <div class="panel-head"><div><h2 data-i18n="uploadTitle">1. 匯入來源檔</h2><p data-i18n="uploadHint">五類來源分開上傳與驗欄；可多選檔案，但不同日期或重複批次不會自動合併。</p></div></div>
-      <div id="bulkDropZone" class="bulk-drop"><input id="bulkFiles" type="file" multiple accept=".xls,.xlsx,.xlsm,.csv"><div><strong data-i18n="bulkTitle">一次匯入全部來源檔</strong><p data-i18n="bulkHint">一次選取本次 Nike FC、SAP ZRSD1019、SAP MB52、UPS、SF Baozun 與 AWB 檔案；系統會依欄位自動辨識並分開驗證。</p><span id="bulkSelection" class="muted"></span></div><label class="primary-button" for="bulkFiles" data-i18n="bulkButton">選取全部來源檔</label></div>
+      <div id="bulkDropZone" class="bulk-drop"><input id="bulkFiles" type="file" multiple accept=".xls,.xlsx,.xlsm,.csv,.msg"><div><strong data-i18n="bulkTitle">一次匯入全部來源檔</strong><p data-i18n="bulkHint">一次選取本次 Nike FC、SAP ZRSD1019、SAP MB52、UPS、SF Baozun 與 AWB 檔案；系統會依欄位自動辨識並分開驗證。</p><span id="bulkSelection" class="muted"></span></div><label class="primary-button" for="bulkFiles" data-i18n="bulkButton">選取全部來源檔</label></div>
       <label class="date-control"><span data-i18n="savedBatchLabel">載入已儲存批次（選填）</span><select id="savedBatch"><option value="" data-i18n="savedBatchPlaceholder">選擇已儲存的報表日期</option></select><small data-i18n="savedBatchHint">資料儲存在此瀏覽器；清除本次資料不會刪除已儲存批次。</small></label>
       <details class="individual-import"><summary data-i18n="categoryUpload">個別補檔或替換來源</summary><div class="source-grid">
         <article class="source-upload"><div><h3>Nike FC</h3><span data-source-status="Nike FC" class="source-readiness">等待檔案</span></div><label class="secondary-button" for="fcFiles"><span data-i18n="addFiles">新增檔案</span></label><button type="button" class="secondary-button" data-replace-source="Nike FC"><span data-i18n="replaceFile">替換檔案</span></button><input id="fcFiles" data-source-file="Nike FC" type="file" multiple accept=".xls,.xlsx,.xlsm,.csv"></article>
@@ -61,6 +61,7 @@
   </main>
 </body>
 </html>
+
 
 
 

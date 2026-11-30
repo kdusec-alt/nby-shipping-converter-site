@@ -25,7 +25,8 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: node scripts/verify-history.cjs
-      - run: node --test tests/week-ending.test.cjs
+      - run: node --test tests/week-ending.test.cjs tests/td-manifest.test.cjs tests/booking.test.cjs
+      - run: node tests/booking-msg.cjs
       - run: node tests/raw-batch.cjs
       - run: node --check app.js && node --check engine.js && node --check templates.js && node --check version-panel.js
       - run: node scripts/build-release.cjs
