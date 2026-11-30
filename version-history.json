@@ -46,52 +46,6 @@
     }
   },
   {
-    "version": "2.1.19 Beta",
-    "buildId": "shipping-2.1.19-beta1",
-    "added": {
-      "zh": [
-        "自動辨識 Nike TD Manifest、CPS/SPS 與可解析的 UPS Booking MSG；以工單、Tracking 及日期核對 TD AWB。",
-        "Booking 預計數量透過共同運單編號與已核實 PAA 數量分開核對，並保留來源追溯。"
-      ],
-      "en": [
-        "Identify Nike TD Manifest, CPS/SPS and supported UPS Booking MSG files; validate TD AWB by work order, tracking and date.",
-        "Reconcile planned booking quantities with verified PAA through the exact consolidated tracking number and retain provenance."
-      ],
-      "vi": [
-        "Nhận diện Nike TD Manifest, CPS/SPS và tệp UPS Booking MSG được hỗ trợ; đối chiếu AWB TD theo lệnh, tracking và ngày.",
-        "Đối chiếu số lượng booking dự kiến với PAA đã xác minh theo mã vận đơn tổng chính xác và lưu nguồn."
-      ]
-    },
-    "fixed": {
-      "zh": [
-        "缺少 UPS 或 SF 來源時，相關工單列為待核對，不再逐筆當作物流不一致。"
-      ],
-      "en": [
-        "When UPS or SF source data is missing, affected orders remain pending rather than being marked as mismatches."
-      ],
-      "vi": [
-        "Khi thiếu dữ liệu UPS hoặc SF, các đơn được giữ ở trạng thái chờ đối chiếu thay vì báo không khớp."
-      ]
-    },
-    "limits": {
-      "zh": [
-        "Orders Update 跨日篩選、實際交運自動更新及 SF AWB 對照仍待完成。",
-        "海關發票 PDF 尚未支援匯入；完整 Golden Sample 與瀏覽器重啟後批次保存尚未完成驗收。",
-        "Booking 與 Pre-alert 僅代表預計安排，不是實際交運證據。"
-      ],
-      "en": [
-        "Cross-day Orders Update selection, automatic actual handover updates and SF AWB mapping remain incomplete.",
-        "Customs-invoice PDF import is not yet supported; full Golden Sample and browser-restart batch persistence remain uncertified.",
-        "Booking and pre-alerts are plans, not proof of actual handover."
-      ],
-      "vi": [
-        "Chọn Orders Update khác ngày, cập nhật bàn giao thực tế tự động và đối chiếu AWB SF chưa hoàn tất.",
-        "Chưa hỗ trợ nhập PDF hóa đơn hải quan; Golden Sample đầy đủ và lưu lô sau khi mở lại trình duyệt chưa được nghiệm thu.",
-        "Booking và pre-alert chỉ là kế hoạch, không phải bằng chứng bàn giao thực tế."
-      ]
-    }
-  },
-  {
     "version": "2.1.18 Beta",
     "buildId": "shipping-2.1.18-beta1",
     "added": {
