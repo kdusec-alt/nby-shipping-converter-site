@@ -1,0 +1,3 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),{confirmedHandover}=require('../engine');
+test('only explicitly confirmed evidence counts; pending remains pending',()=>{const rows=[{workOrder:'a',pairs:2},{workOrder:'b',pairs:1}];let r=confirmedHandover(rows,[{workOrder:'a',confirmed:true,pickupDate:'2026-11-30'},{workOrder:'b',confirmed:false,pickupDate:'2026-11-30'}]);assert.equal(r.shipped[0].pairs,2);assert.equal(r.pending[0].workOrder,'b');});
+test('duplicate confirmations do not silently double count',()=>assert.throws(()=>confirmedHandover([{workOrder:'a',pairs:1}],[{workOrder:'a',confirmed:true,pickupDate:'2026-11-30'},{workOrder:'a',confirmed:true,pickupDate:'2026-11-30'}])));

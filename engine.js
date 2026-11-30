@@ -68,6 +68,21 @@ function weekEndingSaturday(date){
  if(!Number.isFinite(d.getTime())||d.toISOString().slice(0,10)!==date)return '';
  d.setUTCDate(d.getUTCDate()+((6-d.getUTCDay()+7)%7));return d.toISOString().slice(0,10);
 }
-const api={key,val,qty,unique,carrier,reconcile,weekEndingSaturday};root.NBYEngine=api;if(typeof module!=='undefined')module.exports=api;
+function confirmedHandover(manifest,evidence){
+ const byOrder=new Map();
+ for(const row of manifest){const id=key(row.workOrder);if(!id||byOrder.has(id))throw Error('Missing or duplicate manifest work order');byOrder.set(id,row);}
+ const accepted=new Set(),seen=new Set(),shipped=[],unmatched=[];
+ for(const event of evidence){
+  if(event.confirmed!==true)continue;
+  const id=key(event.workOrder),date=String(event.pickupDate||'');
+  if(!id||seen.has(id))throw Error('Missing or duplicate confirmed handover');seen.add(id);
+  if(!weekEndingSaturday(date)){unmatched.push({workOrder:id,reason:'INVALID_PICKUP_DATE'});continue;}
+  const row=byOrder.get(id);
+  if(!row||!Number.isFinite(row.pairs)||row.pairs<0){unmatched.push({workOrder:id,reason:'MISSING_SOURCE_OR_QUANTITY'});continue;}
+  accepted.add(id);shipped.push({...row,workOrder:id,pickupDate:date});
+ }
+ return {shipped,pending:[...byOrder].filter(([id])=>!accepted.has(id)).map(([,row])=>row),unmatched};
+}
+const api={key,val,qty,unique,carrier,reconcile,weekEndingSaturday,confirmedHandover};root.NBYEngine=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof window!=='undefined'?window:globalThis);
 

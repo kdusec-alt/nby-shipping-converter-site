@@ -133,8 +133,29 @@ async function fill(bytes,plans,type,summary){
    const dimension=list(dd,'dimension')[0];if(dimension){const ref=dimension.getAttribute('ref');dimension.setAttribute('ref',ref.replace(/(\$?[A-Z]+\$?)\d+$/,(m,c)=>c+totalRow));}
    summary.productAliases[NBYEngine.key(product.product)]=product.product;
   }
+  // Only an explicitly confirmed, complete work-order ledger may update actual shipment.
+  const handover=summary.confirmedHandover;
+  if(handover){
+   const problems=summary.handoverIssues||[], records=handover.records||[], day=handover.pickupDate;
+   const fail=reason=>problems.push({date:day,reason});
+   let good=handover.complete===true&&records.length>0&&records.every(r=>r.confirmed===true&&r.pickupDate===day&&r.workOrder&&r.product&&Number.isFinite(r.pairs)&&r.pairs>=0);
+   const ids=records.map(r=>NBYEngine.key(r.workOrder));if(new Set(ids).size!==ids.length)good=false;
+   if(!good)fail('INCOMPLETE_OR_DUPLICATE_EVIDENCE');
+   const sri=g.findIndex((row,i)=>i>hi&&excelDate(ss[XLSX.utils.encode_cell({r:i,c:dc})])===day);
+   const actualBlocks=[];for(let i=0;i<dg.length;i++){const pc=dg[i].findIndex(v=>NBYEngine.key(v)==='PRODUCT NAME');if(pc<0)continue;const dateCol=dg[i].findIndex((v,c)=>excelDate(ds[XLSX.utils.encode_cell({r:i,c})])===day);if(dateCol>=0)actualBlocks.push({header:i,productColumn:pc,dateColumn:dateCol});}
+   if(good&&(sri<0||actualBlocks.length!==1)){fail('PICKUP_DATE_NOT_FOUND_OR_AMBIGUOUS');good=false;}
+   if(good){
+    const ab=actualBlocks[0],end=dg.findIndex((r,i)=>i>ab.header&&NBYEngine.key(r[ab.productColumn])==='TOTAL');
+    const groups=new Map();for(const r of records){const name=summary.productAliases?.[NBYEngine.key(r.product)]||r.product;const k=canonical(name);groups.set(k,(groups.get(k)||0)+r.pairs);}
+    const writes=[];if(end<0){fail('MISSING_TOTAL_ROW');good=false;}
+    if(good)for(const [name,count] of groups){const candidates=[];for(let i=ab.header+1;i<end;i++)if(canonical(dg[i][ab.productColumn])===name)candidates.push(i);if(candidates.length!==1){fail('PRODUCT_NOT_UNIQUELY_MAPPED');good=false;break;}const i=candidates[0],address=XLSX.utils.encode_cell({r:i,c:ab.dateColumn}),cell=ds[address],row=list(body,'row').find(x=>Number(x.getAttribute('r'))===i+1);if(!row||cell?.f||(cell&&cell.v!==''&&cell.v!=null&&Number(cell.v)!==count)){fail('DETAIL_CELL_CONFLICT');good=false;break;}writes.push({row,address,count});}
+    const addr=XLSX.utils.encode_cell({r:sri,c:ac}),old=ss[addr],sum=records.reduce((a,r)=>a+r.pairs,0),sumRow=list(sd,'row').find(x=>Number(x.getAttribute('r'))===sri+1);
+    if(good&&(!sumRow||old?.f||(old&&old.v!==''&&old.v!=null&&Number(old.v)!==sum))){fail('SUMMARY_CELL_CONFLICT');good=false;}
+    if(good){for(const w of writes)setCell(dd,w.row,w.address,w.count);setCell(sd,sumRow,addr,sum);zip.file(target.path,text(sd));}
+   }
+  }
   zip.file(detail.path,text(dd));
-  // Actual handover timing has not been certified. Preserve every detail cell and formula.
+  // Without confirmed handover evidence all actual shipment history stays unchanged.
   count=2;
  }
  if(!count||type!=='status'&&!matched.has('fc'))throw Error('找不到可用的 Work Order 樣板工作表');
@@ -146,5 +167,6 @@ async function fill(bytes,plans,type,summary){
 }
 root.NBYTemplates={fill};
 })(typeof window!=='undefined'?window:globalThis);
+
 
 
