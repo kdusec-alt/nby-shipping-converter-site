@@ -343,7 +343,13 @@
     const headersOf=rows=>[...new Set((rows||[]).flatMap(Object.keys))];
     const matchByWo=new Map(r.orders.map(o=>[norm(o.wo),o]));
     const orderSource=r.selectedFc;
-    const orderRows=cleanRows(orderSource?.ordersRows||[]);
+    const orderRows=cleanRows(orderSource?.ordersRows||[]).map(source=>{
+      const row={...source};
+      const pickup=cleanDate(value(source,'Pick up date','Pickup Date'));
+      const weekEnd=NBYEngine.weekEndingSaturday(pickup);
+      if(weekEnd){const name=Object.keys(row).find(k=>norm(k)===norm('Report date'))||'Report date';row[name]=weekEnd;}
+      return row;
+    });
     const dataRows=cleanRows((orderSource?.dataRows||[]).map(src=>{
       const wo=norm(value(src,'Work Order Nbr')),o=matchByWo.get(wo)||{};
       const row={...src};
@@ -552,5 +558,6 @@
   const templatesReady=restoreTemplates().then(()=>{renderTemplateNames();}).catch(error=>console.error(error));
   applyLanguage('zh');
 })();
+
 
 
