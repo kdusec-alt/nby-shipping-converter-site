@@ -1,5 +1,45 @@
 [
   {
+    "version": "2.1.18 Beta",
+    "buildId": "shipping-2.1.18-beta1",
+    "added": {
+      "zh": [
+        "本機保存原始資料批次，可依報表日期重新載入。"
+      ],
+      "en": [
+        "Save source batches locally and reload them by report date."
+      ],
+      "vi": [
+        "Lưu lô dữ liệu nguồn trên trình duyệt và tải lại theo ngày báo cáo."
+      ]
+    },
+    "fixed": {
+      "zh": [
+        "已確認的批次日期可隨批次重新載入，避免重複上傳。"
+      ],
+      "en": [
+        "Restores a previously confirmed batch date with its saved batch."
+      ],
+      "vi": [
+        "Khôi phục xác nhận ngày của lô đã lưu."
+      ]
+    },
+    "limits": {
+      "zh": [
+        "每個報表日期保留最近一次儲存的批次；資料不會跨瀏覽器或裝置同步。",
+        "Orders Update 跨日篩選、UPS／SF AWB 對照、實際交運更新及完整 Golden Sample 驗收仍待完成。"
+      ],
+      "en": [
+        "Only the most recently saved batch per report date is retained; data is not synced across browsers or devices.",
+        "Cross-day Orders Update selection, UPS/SF AWB mapping, confirmed handover integration and full Golden Sample certification remain incomplete."
+      ],
+      "vi": [
+        "Chỉ lưu lô gần nhất cho mỗi ngày báo cáo; dữ liệu không đồng bộ giữa các trình duyệt hoặc thiết bị.",
+        "Lựa chọn Orders Update khác ngày, đối chiếu AWB UPS/SF, tích hợp bàn giao thực tế và nghiệm thu Golden Sample đầy đủ chưa hoàn tất."
+      ]
+    }
+  },
+  {
     "version": "2.1.17 Beta",
     "buildId": "shipping-2.1.17-beta1",
     "added": {

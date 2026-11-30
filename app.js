@@ -118,7 +118,7 @@
         } }
       catch(e) { state.files.push({name:file.name,size:file.size,importedAt:new Date().toISOString(),expectedKind,types:['讀取失敗'],sheetCount:0,error:e.message,sourceFile:file}); }
     }
-    state.busy=false;renderSources(); renderSourceChoices();renderSourceOverrides();status(state.files.some(f=>!f.error&&f.sheetCount)?(expectedKind?'importDone':'bulkImported'):'allImportsFailed',expectedKind?{}:{count:incoming.length,recognized}); $('runButton').disabled=state.sheets.length===0; $('clearButton').disabled=false;
+    state.busy=false;renderSources(); renderSourceChoices();renderSourceOverrides();status(state.files.some(f=>!f.error&&f.sheetCount)?(expectedKind?'importDone':'bulkImported'):'allImportsFailed',expectedKind?{}:{count:incoming.length,recognized}); $('runButton').disabled=state.sheets.length===0; $('clearButton').disabled=false;saveRawBatchQuietly();
   }
   const schemas={
     'Nike FC':{required:['Work Order Nbr'],recommended:['Manifest Scan Date','Order State','Shipper','Product Name','Tracking Number','Ship Group Nbr']},
@@ -188,7 +188,7 @@
     }).join('');
     root.innerHTML=`<div class="source-override-card"><strong>${escapeHtml(t('sourceOverridesTitle'))}</strong><p>${escapeHtml(t('sourceOverridesHint'))}</p><div class="source-override-grid">${controls}</div></div>`;
   }
-  $('sourceList').addEventListener('click',e=>{const re=e.target.closest('[data-revalidate]');if(re&&!state.busy){const f=state.files[Number(re.dataset.revalidate)],rows=state.sheets.filter(s=>s.file===f.name);if(!rows.length&&f.sourceFile){ingest([f.sourceFile],f.expectedKind||'');return;}f.validation=validateFileRows(rows);f.error=rows.length?'':'沒有可重新驗證的資料表';renderSources();renderSourceChoices();renderSourceOverrides();return;}const b=e.target.closest('[data-remove]');if(!b||state.busy)return;const f=state.files[Number(b.dataset.remove)];state.files.splice(Number(b.dataset.remove),1);state.sheets=state.sheets.filter(s=>s.file!==f.name);invalidate();renderSources();renderSourceChoices();renderSourceOverrides();$('runButton').disabled=!state.sheets.length;});
+  $('sourceList').addEventListener('click',e=>{const re=e.target.closest('[data-revalidate]');if(re&&!state.busy){const f=state.files[Number(re.dataset.revalidate)],rows=state.sheets.filter(s=>s.file===f.name);if(!rows.length&&f.sourceFile){ingest([f.sourceFile],f.expectedKind||'');return;}f.validation=validateFileRows(rows);f.error=rows.length?'':'沒有可重新驗證的資料表';renderSources();renderSourceChoices();renderSourceOverrides();return;}const b=e.target.closest('[data-remove]');if(!b||state.busy)return;const f=state.files[Number(b.dataset.remove)];state.files.splice(Number(b.dataset.remove),1);state.sheets=state.sheets.filter(s=>s.file!==f.name);invalidate();renderSources();renderSourceChoices();renderSourceOverrides();$('runButton').disabled=!state.sheets.length;saveRawBatchQuietly();});
   function escapeHtml(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
   async function calculate() {
     await templatesReady;
@@ -487,6 +487,47 @@
   const buildReady=typeof fetch==='function'?fetch('build-info.json',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(info=>{
     if(info?.buildId&&info?.version&&/^[a-f0-9]{40}$/.test(info.gitCommitSha||'')){Object.assign(window.NBYBuild,info);showBuild();}
   }).catch(()=>{}):Promise.resolve();
+  // Keep the current raw batch locally. Never place customer data in the repository.
+  const rawKinds=new Set(['Nike FC','SAP ZRSD1019','SAP MB52','UPS','SF Baozun','Pre-alert','AWB Map']);
+  const batchDb=new Promise((resolve,reject)=>{
+    const request=indexedDB.open('nby-shipping-raw-batch',1);
+    request.onupgradeneeded=()=>request.result.createObjectStore('batch');
+    request.onsuccess=()=>resolve(request.result);
+    request.onerror=()=>reject(request.error);
+  });
+  async function persistRawBatch(){
+    const files=state.files.filter(f=>!f.error&&f.types?.some(t=>rawKinds.has(t))&&!f.types?.some(t=>t==='人工成品'));
+    const names=new Set(files.map(f=>f.name));const sheets=state.sheets.filter(s=>names.has(s.file)&&rawKinds.has(s.kind)&&!s.processed);
+    const db=await batchDb;
+    await new Promise((resolve,reject)=>{const tx=db.transaction('batch','readwrite'),store=tx.objectStore('batch'),asOfDate=$('asOfDate').value,snapshot={files,sheets,asOfDate,batchConfirmed:!!$('batchConfirm')?.checked,sourceOverrides:state.sourceOverrides};store.put(snapshot,'current');if(files.length&&/^\d{4}-\d{2}-\d{2}$/.test(asOfDate))store.put(snapshot,'date:'+asOfDate);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error('Batch save failed'));});
+    await refreshSavedBatchChoices();
+  }
+  async function restoreRawBatch(){
+    const db=await batchDb;const saved=await new Promise((resolve,reject)=>{const q=db.transaction('batch','readonly').objectStore('batch').get('current');q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);});
+    if(!saved||state.files.length||state.busy)return;
+    state.files=saved.files||[];state.sheets=saved.sheets||[];state.sourceOverrides=saved.sourceOverrides||{};
+    if(!$('asOfDate').value&&saved.asOfDate)$('asOfDate').value=saved.asOfDate;
+    if(saved.batchConfirmed&&saved.asOfDate===$('asOfDate').value)$('batchConfirm').checked=true;
+    renderSources();renderSourceChoices();renderSourceOverrides();$('runButton').disabled=!state.sheets.length;$('clearButton').disabled=!state.files.length;
+  }
+  function saveRawBatchQuietly(){persistRawBatch().catch(error=>{console.warn('Raw batch storage failed',error);$('runStatus').textContent=({zh:'原始批次無法儲存，請檢查瀏覽器儲存空間。',en:'Could not save source batch; check browser storage.',vi:'Không thể lưu lô dữ liệu nguồn; hãy kiểm tra bộ nhớ trình duyệt.'})[language];});}
+  Object.assign(i18n.zh,{savedBatchLabel:'載入已儲存批次（選填）',savedBatchPlaceholder:'選擇已儲存的報表日期',savedBatchHint:'資料儲存在此瀏覽器；清除本次資料不會刪除已儲存批次。'});
+  Object.assign(i18n.en,{savedBatchLabel:'Load a saved batch (optional)',savedBatchPlaceholder:'Select a saved report date',savedBatchHint:'Data stays in this browser. Clearing the current run keeps saved batches.'});
+  Object.assign(i18n.vi,{savedBatchLabel:'Tải lô đã lưu (không bắt buộc)',savedBatchPlaceholder:'Chọn ngày báo cáo đã lưu',savedBatchHint:'Dữ liệu được lưu trong trình duyệt này. Xóa lần chạy hiện tại không xóa các lô đã lưu.'});
+  async function refreshSavedBatchChoices(){
+    const db=await batchDb,keys=await new Promise((resolve,reject)=>{const q=db.transaction('batch','readonly').objectStore('batch').getAllKeys();q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);});
+    const select=$('savedBatch'),selected=select.value;select.replaceChildren(new Option(t('savedBatchPlaceholder'),''));
+    for(const key of keys.filter(k=>typeof k==='string'&&/^date:\d{4}-\d{2}-\d{2}$/.test(k)).sort().reverse())select.add(new Option(key.slice(5),key));
+    select.value=selected;
+  }
+  async function loadSavedBatch(key){
+    if(!key||state.busy)return;const db=await batchDb;
+    const saved=await new Promise((resolve,reject)=>{const q=db.transaction('batch','readonly').objectStore('batch').get(key);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);});
+    if(!saved)return;const references=state.files.filter(f=>!f.types?.some(t=>rawKinds.has(t))||f.types?.includes('人工成品'));const referenceNames=new Set(references.map(f=>f.name));const referenceSheets=state.sheets.filter(s=>referenceNames.has(s.file)&&(!rawKinds.has(s.kind)||s.processed));state.files=[...(saved.files||[]),...references.filter(f=>!(saved.files||[]).some(x=>x.name===f.name))];state.sheets=[...(saved.sheets||[]),...referenceSheets];state.sourceOverrides=saved.sourceOverrides||{};
+    $('asOfDate').value=saved.asOfDate||'';$('batchConfirm').checked=!!saved.batchConfirmed;
+    invalidate();renderSources();renderSourceChoices();renderSourceOverrides();$('runButton').disabled=!state.sheets.length;$('clearButton').disabled=!state.files.length;saveRawBatchQuietly();
+  }
+  $('savedBatch').addEventListener('change',e=>loadSavedBatch(e.target.value).catch(error=>{console.warn(error);$('runStatus').textContent=({zh:'無法載入已儲存批次。',en:'Could not load saved batch.',vi:'Không thể tải lô đã lưu.'})[language];}));
   const templateKey=type=>'nby-template-v1-'+type;
   const templateDb=new Promise((resolve,reject)=>{
     const request=indexedDB.open('nby-shipping-templates',1);
@@ -531,7 +572,7 @@
     });
   }
     function applyLanguage(next){
-    language=next;renderTemplateNames();document.documentElement.lang=language==='zh'?'zh-Hant':language==='vi'?'vi':'en';
+    language=next;renderTemplateNames();refreshSavedBatchChoices().catch(()=>{});document.documentElement.lang=language==='zh'?'zh-Hant':language==='vi'?'vi':'en';
     document.querySelectorAll('[data-i18n]').forEach(el=>{el.textContent=t(el.dataset.i18n);});
     document.querySelectorAll('[data-i18n-placeholder]').forEach(el=>{el.placeholder=t(el.dataset.i18nPlaceholder);});
     const nextLang=languageOrder[(languageOrder.indexOf(language)+1)%languageOrder.length];
@@ -542,7 +583,7 @@
     if(state.statusMessage)status(state.statusMessage.key,state.statusMessage.params||{});
   }
   function invalidate(){state.result=null;$('results').classList.add('hidden');status('dataChanged');}
-  $('batchConfirm').addEventListener('change',invalidate);$('asOfDate').addEventListener('change',()=>{$('batchConfirm').checked=false;invalidate();});$('fcSource').addEventListener('change',invalidate);$('sourceOverrides').addEventListener('change',e=>{const kind=e.target.dataset.sourceOverride;if(!kind)return;state.sourceOverrides[kind]=e.target.value;invalidate();renderSourceOverrides();});['ordersDate','dataDate','statusStart','statusEnd'].forEach(id=>$(id).addEventListener('change',invalidate));
+  $('batchConfirm').addEventListener('change',()=>{invalidate();saveRawBatchQuietly();});$('asOfDate').addEventListener('change',()=>{$('batchConfirm').checked=false;invalidate();saveRawBatchQuietly();});$('fcSource').addEventListener('change',invalidate);$('sourceOverrides').addEventListener('change',e=>{const kind=e.target.dataset.sourceOverride;if(!kind)return;state.sourceOverrides[kind]=e.target.value;invalidate();renderSourceOverrides();saveRawBatchQuietly();});['ordersDate','dataDate','statusStart','statusEnd'].forEach(id=>$(id).addEventListener('change',invalidate));
   document.querySelectorAll('[data-template]').forEach(input=>input.addEventListener('change',async()=>{invalidate();const f=input.files[0];if(!f)return;state.templates[input.dataset.template]={bytes:new Uint8Array(await f.arrayBuffer()),name:f.name};try{state.templates[input.dataset.template]=await saveTemplate(input.dataset.template,state.templates[input.dataset.template]);delete state.templateErrors[input.dataset.template];}catch(error){console.warn(error);delete state.templates[input.dataset.template];state.templateErrors[input.dataset.template]=error.message;$('runStatus').textContent=error.message;renderTemplateNames();return;}renderTemplateNames();status('templateLoaded',{name:f.name});}));
   const clearReplacement=kind=>{const old=state.files.filter(f=>f.expectedKind===kind||f.types?.includes(kind));const names=new Set(old.map(f=>f.name));state.files=state.files.filter(f=>!names.has(f.name));state.sheets=state.sheets.filter(s=>!names.has(s.file));state.replacingKind='';renderSources();renderSourceChoices();};
   document.querySelectorAll('[data-source-file]').forEach(input=>input.addEventListener('change',async e=>{const kind=input.dataset.sourceFile;if(state.replacingKind===kind)clearReplacement(kind);await ingest(e.target.files,kind);input.value='';}));
@@ -550,14 +591,16 @@
   const drop=$('bulkDropZone');drop.addEventListener('dragover',e=>{e.preventDefault();drop.classList.add('dragover');});drop.addEventListener('dragleave',()=>drop.classList.remove('dragover'));drop.addEventListener('drop',async e=>{e.preventDefault();drop.classList.remove('dragover');const files=[...e.dataTransfer.files];$('bulkSelection').textContent=files.map(f=>f.name).join(' · ');await ingest(files);});
   document.querySelectorAll('[data-replace-source]').forEach(button=>button.addEventListener('click',()=>{state.replacingKind=button.dataset.replaceSource;document.querySelector(`[data-source-file="${button.dataset.replaceSource}"]`)?.click();}));
   $('runButton').addEventListener('click',async()=>{if(state.busy)return;state.busy=true;$('runButton').disabled=true;invalidate();status('runProcessing');try{await new Promise(resolve=>setTimeout(resolve,0));await calculate();status('runDone');}catch(e){console.error(e);$('runStatus').textContent=`${t('runFailed')}: ${uiText(e.message)}`;}finally{state.busy=false;$('runButton').disabled=false;}});
-  $('clearButton').addEventListener('click',()=>{state.replacingKind='';document.querySelectorAll('[data-template]').forEach(e=>e.value='');state.files=[];state.sheets=[];state.result=null;state.sourceOverrides={};document.querySelectorAll('[data-source-file]').forEach(input=>input.value='');$('bulkFiles').value='';$('bulkSelection').textContent='';$('results').classList.add('hidden');$('runStatus').textContent='';$('runButton').disabled=true;$('clearButton').disabled=true;renderSources();renderSourceChoices();renderSourceOverrides();});
+  $('clearButton').addEventListener('click',()=>{state.replacingKind='';document.querySelectorAll('[data-template]').forEach(e=>e.value='');state.files=[];state.sheets=[];state.result=null;state.sourceOverrides={};document.querySelectorAll('[data-source-file]').forEach(input=>input.value='');$('bulkFiles').value='';$('bulkSelection').textContent='';$('results').classList.add('hidden');$('runStatus').textContent='';$('runButton').disabled=true;$('clearButton').disabled=true;renderSources();renderSourceChoices();renderSourceOverrides();saveRawBatchQuietly();});
   $('exportButton').addEventListener('click',exportXlsx);$('tableSearch').addEventListener('input',renderTable);
   document.querySelectorAll('.tab').forEach(tab=>tab.addEventListener('click',()=>{document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));tab.classList.add('active');state.activeTab=tab.dataset.tab;renderTable();}));
   ['ordersDate','dataDate','statusStart','statusEnd'].forEach(id=>$(id).value='');
   $('langToggle').addEventListener('click',()=>applyLanguage(languageOrder[(languageOrder.indexOf(language)+1)%languageOrder.length]));
   const templatesReady=restoreTemplates().then(()=>{renderTemplateNames();}).catch(error=>console.error(error));
   applyLanguage('zh');
+  restoreRawBatch().then(()=>refreshSavedBatchChoices()).catch(error=>{console.warn('Raw batch restore failed',error);$('runStatus').textContent=({zh:'已儲存批次無法讀取，請檢查瀏覽器儲存空間。',en:'Could not restore the saved batch. Check browser storage.',vi:'Không thể khôi phục lô đã lưu. Hãy kiểm tra bộ nhớ trình duyệt.'})[language];});
 })();
+
 
 
 
