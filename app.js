@@ -21,6 +21,9 @@
   Object.assign(phraseMaps.en,{'PENDING SOURCE':'Pending source','PENDING REVIEW':'Pending review'});
   Object.assign(phraseMaps.vi,{'PENDING SOURCE':'Thiếu nguồn / chờ đối chiếu','PENDING REVIEW':'Chờ đối chiếu','AWB Source':'Nguồn AWB','Billing Document':'Chứng từ hóa đơn'});
   const languageOrder=['zh','en','vi'];
+  Object.assign(i18n.zh,{handoverTitle:'實際交運確認',handoverHint:'僅確認已實際交給物流的工單。可選擇本次已匯入的全部 FC 工單，或輸入部分工單；預計交運不算實際交運。',handoverDate:'實際交運日期',handoverScope:'工單範圍',handoverSelected:'指定工單',handoverAll:'目前匯入的全部 FC 工單',handoverOrders:'指定工單（每行一筆）',handoverSave:'確認並儲存交運紀錄'});
+  Object.assign(i18n.en,{handoverTitle:'Confirm actual handover',handoverHint:'Confirm only orders physically handed to the carrier. Choose all imported FC orders or specify orders; a plan is not a handover.',handoverDate:'Actual handover date',handoverScope:'Work order scope',handoverSelected:'Specified work orders',handoverAll:'All currently imported FC orders',handoverOrders:'Specified work orders (one per line)',handoverSave:'Confirm and save handover'});
+  Object.assign(i18n.vi,{handoverTitle:'Xác nhận bàn giao thực tế',handoverHint:'Chỉ xác nhận các đơn đã bàn giao cho đơn vị vận chuyển. Chọn toàn bộ đơn FC đã nhập hoặc chỉ định đơn; kế hoạch không phải bàn giao thực tế.',handoverDate:'Ngày bàn giao thực tế',handoverScope:'Phạm vi lệnh',handoverSelected:'Lệnh được chỉ định',handoverAll:'Toàn bộ lệnh FC đã nhập',handoverOrders:'Lệnh được chỉ định (mỗi dòng một lệnh)',handoverSave:'Xác nhận và lưu bàn giao'});
   const t=(key,params={})=>String(i18n[language]?.[key]??i18n.zh[key]??key).replace(/\{(\w+)\}/g,(_,name)=>params[name]??'');
   const uiText=text=>phraseMaps[language]?.[String(text??'')]??String(text??'');
   const status=(key,params={})=>{state.statusMessage={key,params};$('runStatus').textContent=t(key,params);};
@@ -626,6 +629,22 @@
     if(state.statusMessage)status(state.statusMessage.key,state.statusMessage.params||{});
   }
   function invalidate(){state.result=null;$('results').classList.add('hidden');status('dataChanged');}
+  // Handover confirmations are explicit and remain separate from raw FC records.
+  const handoverKey='nby-handover-confirmations-v1';
+  function readHandover(){const raw=localStorage.getItem(handoverKey);if(!raw)return [];const v=JSON.parse(raw);if(!Array.isArray(v))throw Error('Invalid handover ledger');return v;}
+  function renderHandover(){const records=readHandover(),counts=new Map();for(const r of records)counts.set(r.pickupDate,(counts.get(r.pickupDate)||0)+1);$('handoverList').textContent=[...counts].map(([d,n])=>`${d}: ${n}`).join(' · ');}
+  $('handoverSave').addEventListener('click',()=>{try{
+    const day=$('handoverDate').value;if(!NBYEngine.weekEndingSaturday(day))throw Error('Invalid handover date');
+    const sheets=validSourceSheets('Nike FC').filter(s=>!s.processed),rows=sheets.flatMap(s=>s.rows),available=new Set(rows.map(r=>norm(value(r,'Work Order Nbr'))).filter(Boolean));
+    const ids=$('handoverScope').value==='all'?[...available]:[...new Set($('handoverOrders').value.split(/[\s,;]+/).map(norm).filter(Boolean))];
+    if(!ids.length||ids.some(id=>!available.has(id)))throw Error('Select existing FC work orders');
+    const old=readHandover(),existing=new Map(old.map(r=>[norm(r.workOrder),r]));
+    if(ids.some(id=>existing.has(id)&&existing.get(id).pickupDate!==day))throw Error('Work order already confirmed on another date');
+    if(!window.confirm(({zh:`確認 ${day} 已實際交運 ${ids.length} 個工單？`,en:`Confirm actual handover of ${ids.length} work orders on ${day}?`,vi:`Xác nhận đã bàn giao ${ids.length} lệnh vào ngày ${day}?`})[language]))return;
+    const confirmedAt=new Date().toISOString(),sourceFiles=[...new Set(sheets.map(s=>s.file))];for(const id of ids)if(!existing.has(id))old.push({workOrder:id,pickupDate:day,confirmed:true,confirmedAt,sourceFiles});
+    localStorage.setItem(handoverKey,JSON.stringify(old));renderHandover();invalidate();$('handoverMessage').textContent=({zh:'確認紀錄已儲存；報表整合尚在開發。',en:'Confirmation saved; report integration is still in development.',vi:'Đã lưu xác nhận; chức năng báo cáo đang được phát triển.'})[language];
+  }catch(e){$('handoverMessage').textContent=String(e.message);}});
+  try{renderHandover();}catch(e){$('handoverMessage').textContent=String(e.message);}
   $('batchConfirm').addEventListener('change',()=>{invalidate();saveRawBatchQuietly();});$('asOfDate').addEventListener('change',()=>{$('batchConfirm').checked=false;invalidate();saveRawBatchQuietly();});$('fcSource').addEventListener('change',invalidate);$('sourceOverrides').addEventListener('change',e=>{const kind=e.target.dataset.sourceOverride;if(!kind)return;state.sourceOverrides[kind]=e.target.value;invalidate();renderSourceOverrides();saveRawBatchQuietly();});['ordersDate','dataDate','statusStart','statusEnd'].forEach(id=>$(id).addEventListener('change',invalidate));
   document.querySelectorAll('[data-template]').forEach(input=>input.addEventListener('change',async()=>{invalidate();const f=input.files[0];if(!f)return;state.templates[input.dataset.template]={bytes:new Uint8Array(await f.arrayBuffer()),name:f.name};try{state.templates[input.dataset.template]=await saveTemplate(input.dataset.template,state.templates[input.dataset.template]);delete state.templateErrors[input.dataset.template];}catch(error){console.warn(error);delete state.templates[input.dataset.template];state.templateErrors[input.dataset.template]=error.message;$('runStatus').textContent=error.message;renderTemplateNames();return;}renderTemplateNames();status('templateLoaded',{name:f.name});}));
   const clearReplacement=kind=>{const old=state.files.filter(f=>f.expectedKind===kind||f.types?.includes(kind));const names=new Set(old.map(f=>f.name));state.files=state.files.filter(f=>!names.has(f.name));state.sheets=state.sheets.filter(s=>!names.has(s.file));state.replacingKind='';renderSources();renderSourceChoices();};
