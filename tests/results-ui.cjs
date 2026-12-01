@@ -1,0 +1,7 @@
+const fs=require('fs'),assert=require('node:assert/strict'),{JSDOM}=require('jsdom');
+const w=new JSDOM(fs.readFileSync('index.html','utf8'),{runScripts:'outside-only',url:'https://example.test'}).window;
+w.indexedDB={open(){const q={};setTimeout(()=>{q.error=Error('not configured');q.onerror?.()},0);return q}};
+for(const path of ['vendor/xlsx.full.min.js','engine.js','templates.js'])w.eval(fs.readFileSync(path,'utf8'));
+w.eval(fs.readFileSync('app.js','utf8').replace(/\}\)\(\);\s*$/,'window.TEST={state,renderOutputFiles,renderReportStatuses,displayText};})();'));
+w.TEST.state.result={outputFiles:{'Orders Update.xlsx':[], 'Data Shipping.xlsx':[], 'Shipping Status.xlsx':[], 'Exception Report.xlsx':[]},reportStatus:[{name:'Orders Update',state:'Generated – Pending Validation'},{name:'Exception Report',state:'Generated – Pending Review'}],templateStatus:[]};w.TEST.renderOutputFiles();w.TEST.renderReportStatuses();
+assert.equal(w.document.querySelectorAll('#outputFiles [data-output]').length,3);assert.equal(w.document.querySelectorAll('#diagnosticFiles [data-output]').length,1);assert.doesNotMatch(w.TEST.displayText({code:'E'}),/\[object Object\]/);assert.equal(w.document.querySelectorAll('#reportStatuses .report-status').length,1);assert.equal(w.document.querySelectorAll('#diagnosticStatuses .report-status').length,1);w.close();console.log('PASS primary outputs, diagnostics and object rendering');

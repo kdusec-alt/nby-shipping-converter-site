@@ -29,6 +29,7 @@ jobs:
       - run: node tests/shared-formula.cjs
       - run: node tests/booking-msg.cjs
       - run: node tests/raw-batch.cjs
+      - run: node tests/results-ui.cjs && node tests/handover-ui.cjs
       - run: node --check app.js && node --check engine.js && node --check templates.js && node --check version-panel.js
       - run: node scripts/build-release.cjs
       - uses: actions/upload-pages-artifact@v3

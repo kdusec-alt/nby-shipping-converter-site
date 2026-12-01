@@ -21,6 +21,7 @@
   Object.assign(phraseMaps.en,{'PENDING SOURCE':'Pending source','PENDING REVIEW':'Pending review'});
   Object.assign(phraseMaps.vi,{'PENDING SOURCE':'Thiếu nguồn / chờ đối chiếu','PENDING REVIEW':'Chờ đối chiếu','AWB Source':'Nguồn AWB','Billing Document':'Chứng từ hóa đơn'});
   const languageOrder=['zh','en','vi'];
+  Object.assign(i18n.zh,{advancedDiagnostics:'進階診斷'});Object.assign(i18n.en,{advancedDiagnostics:'Advanced diagnostics'});Object.assign(i18n.vi,{advancedDiagnostics:'Chẩn đoán nâng cao'});
   Object.assign(i18n.zh,{handoverTitle:'實際交運確認',handoverHint:'僅確認已實際交給物流的工單。可選擇本次已匯入的全部 FC 工單，或輸入部分工單；預計交運不算實際交運。',handoverDate:'實際交運日期',handoverScope:'工單範圍',handoverSelected:'指定工單',handoverAll:'目前匯入的全部 FC 工單',handoverOrders:'指定工單（每行一筆）',handoverSave:'確認並儲存交運紀錄'});
   Object.assign(i18n.en,{handoverTitle:'Confirm actual handover',handoverHint:'Confirm only orders physically handed to the carrier. Choose all imported FC orders or specify orders; a plan is not a handover.',handoverDate:'Actual handover date',handoverScope:'Work order scope',handoverSelected:'Specified work orders',handoverAll:'All currently imported FC orders',handoverOrders:'Specified work orders (one per line)',handoverSave:'Confirm and save handover'});
   Object.assign(i18n.vi,{handoverTitle:'Xác nhận bàn giao thực tế',handoverHint:'Chỉ xác nhận các đơn đã bàn giao cho đơn vị vận chuyển. Chọn toàn bộ đơn FC đã nhập hoặc chỉ định đơn; kế hoạch không phải bàn giao thực tế.',handoverDate:'Ngày bàn giao thực tế',handoverScope:'Phạm vi lệnh',handoverSelected:'Lệnh được chỉ định',handoverAll:'Toàn bộ lệnh FC đã nhập',handoverOrders:'Lệnh được chỉ định (mỗi dòng một lệnh)',handoverSave:'Xác nhận và lưu bàn giao'});
@@ -384,7 +385,7 @@
   }
   const tabData=()=>{const r=state.result;switch(r.activeTab||state.activeTab){case'ups':return r.upsRows;case'sf':return r.sfRows;case'anomalies':return r.anomalies;case'manual':return r.manual.lines.length?r.manual.lines:r.manual.summaries.map(({details,...x})=>x);default:return r.orders.map(o=>({'Work Order Nbr':o.wo,'FC Scan Date':o.fcDate,Shipper:o.shipper,'Tracking Number':o.track,'SAP SD Document ZRSD':o.sapDoc,'SAP SD Document MB52':o.mbDoc,'SAP 訂單匹配':o.sapMatch?'YES':'NO','MB52 庫存紀錄匹配':o.stockMatch?'YES':'NO','UPS Tracking 匹配':o.upsStatus==='SOURCE_MISSING'?'PENDING SOURCE':o.upsStatus==='PENDING_REVIEW'?'PENDING REVIEW':o.upsMatch?'YES':'',Delivery:o.delivery,'Billing Document':o.billing,'AWB Source':o.awbSource,'AWB / Consolidation ID':o.awb,'AWB 狀態':o.awb?'有':'未填'}));}};
   function renderTable(){if(!state.result)return;const data=tabData();const q=norm($('tableSearch').value);const filtered=data.filter(row=>!q||Object.values(row).some(v=>norm(v).includes(q)));const cols=[...new Set(filtered.flatMap(Object.keys))].filter(c=>c!=='details');$('tableHead').innerHTML=`<tr>${cols.map(c=>`<th>${escapeHtml(displayText(c))}</th>`).join('')}</tr>`;$('tableBody').innerHTML=filtered.slice(0,500).map(row=>`<tr>${cols.map(c=>`<td>${formatCell(row[c])}</td>`).join('')}</tr>`).join('');$('tableCount').textContent=filtered.length>500?t('tableRowsLimited',{count:filtered.toLocaleString()}):t('tableRows',{count:filtered.toLocaleString()});}
-  function displayText(v){const s=String(v??'');return phraseMaps[language]?.[s]??s;}
+  function displayText(v){const s=v instanceof Date?v.toISOString():typeof v==='object'&&v!==null?JSON.stringify(v):String(v??'');return phraseMaps[language]?.[s]??s;}
   function formatCell(v){if(typeof v==='boolean')return `<span class="state ${v?'pass':'fail'}">${escapeHtml(v?t('yes'):t('no'))}</span>`;const s=typeof v==='object'&&v!==null?JSON.stringify(v):String(v??''),txt=displayText(s);if(['通過','已與 FC Tracking 對上','FC Tracking 一致','FC Tracking 一致；數量未認證'].includes(s))return `<span class="state pass">${escapeHtml(txt)}</span>`;if(/未匹配|不一致|重複|缺少|待檢查/.test(s))return `<span class="state warn">${escapeHtml(txt)}</span>`;return escapeHtml(txt);}
   const outputNames=['Orders Update.xlsx','Data Shipping.xlsx','Shipping Status.xlsx','UPS Reconciliation.xlsx','SF Baozun Reconciliation.xlsx','Exception Report.xlsx','Golden Sample Difference Report.xlsx'];
   async function buildOutputs(){
@@ -510,7 +511,7 @@
     r.reportStatus=[
       {name:'Orders Update',state:reportState(outputNames[0],orderRows.length>0)},
       {name:'Data Shipping',state:reportState(outputNames[1],dataRows.length>0&&r.counts.sap>0&&r.counts.mb52>0)},
-      {name:'Shipping Status',state:reportState(outputNames[2],computedDates.length>0)},
+      {name:'Shipping Status',state:files[outputNames[2]]&&(r.handover?.issues?.length||pendingMappings.length)?'Generated – Pending Review':reportState(outputNames[2],computedDates.length>0||!!r.handover?.complete)},
       {name:'UPS Reconciliation',state:reportState(outputNames[3],upsRaw.length>0)},
       {name:'SF Baozun Reconciliation',state:reportState(outputNames[4],sfExport.length>0)},
       {name:'Exception Report',state:'Generated – Pending Review'},
@@ -530,12 +531,16 @@
     const root=$('reportStatuses');if(!root)return;
     const nameKeys={'Orders Update':'reportOrders','Data Shipping':'reportData','Shipping Status':'reportStatus','UPS Reconciliation':'reportUps','SF Baozun Reconciliation':'reportSf','Exception Report':'reportException','Golden Sample Difference Report':'reportGoldenDiff','Golden Sample Certification':'reportGoldenCert'};
     const stateKeys={'Missing Required Source':'reportMissing','Generated – Pending Validation':'reportGenerated','Generated – Draft Pending Validation':'reportDraft','Failed':'reportFailed','Generated – Pending Review':'reportReview','Pending – Independent Raw Source Required':'reportGolden'};
-    root.innerHTML=(state.result.templateStatus||[]).map(message=>`<div class="report-status"><span>${escapeHtml(message)}</span></div>`).join('')+(state.result.reportStatus||[]).map(x=>`<div class="report-status"><strong>${escapeHtml(t(nameKeys[x.name]||x.name))}</strong><span>${escapeHtml(t(stateKeys[x.state]||x.state))}</span></div>`).join('');
+    const primary=new Set(['Orders Update','Data Shipping','Shipping Status']);const statusHtml=x=>`<div class="report-status"><strong>${escapeHtml(t(nameKeys[x.name]||x.name))}</strong><span>${escapeHtml(t(stateKeys[x.state]||x.state))}</span></div>`;
+    root.innerHTML=(state.result.reportStatus||[]).filter(x=>primary.has(x.name)).map(statusHtml).join('');
+    $('diagnosticStatuses').innerHTML=(state.result.templateStatus||[]).map(message=>`<div class="report-status"><span>${escapeHtml(displayText(message))}</span></div>`).join('')+(state.result.reportStatus||[]).filter(x=>!primary.has(x.name)).map(statusHtml).join('');
   }
   function renderOutputFiles(){
     const root=$('outputFiles');if(!root)return;
-    root.innerHTML=Object.keys(state.result.outputFiles).map(name=>`<button class="output-file" data-output="${escapeHtml(name)}">↓ ${escapeHtml(t('download'))} ${escapeHtml(name)}</button>`).join('')+`<span class="output-note">${escapeHtml(t('outputNote'))}</span>`;
-    root.querySelectorAll('[data-output]').forEach(btn=>btn.addEventListener('click',()=>{const bytes=state.result?.outputFiles?.[btn.dataset.output];if(bytes)downloadBytes(bytes,btn.dataset.output);}));
+    const primary=new Set(['Orders Update.xlsx','Data Shipping.xlsx','Shipping Status.xlsx']),all=Object.keys(state.result.outputFiles),button=name=>`<button class="output-file" data-output="${escapeHtml(name)}">↓ ${escapeHtml(t('download'))} ${escapeHtml(name)}</button>`;
+    root.innerHTML=all.filter(name=>primary.has(name)).map(button).join('')+`<span class="output-note">${escapeHtml(t('outputNote'))}</span>`;
+    const diagnostics=$('diagnosticFiles');diagnostics.innerHTML=all.filter(name=>!primary.has(name)).map(button).join('');
+    for(const container of [root,diagnostics])container.querySelectorAll('[data-output]').forEach(btn=>btn.addEventListener('click',()=>{const bytes=state.result?.outputFiles?.[btn.dataset.output];if(bytes)downloadBytes(bytes,btn.dataset.output);}));
   }
   async function exportXlsx(){
     const files=state.result?.outputFiles||await buildOutputs();
@@ -655,7 +660,7 @@
   // Handover confirmations are explicit and remain separate from raw FC records.
   const handoverKey='nby-handover-confirmations-v1';
   function readHandover(){const raw=localStorage.getItem(handoverKey);if(!raw)return [];const v=JSON.parse(raw);if(!Array.isArray(v))throw Error('Invalid handover ledger');return v;}
-  function renderHandover(){const records=readHandover(),counts=new Map();for(const r of records)counts.set(r.pickupDate,(counts.get(r.pickupDate)||0)+1);$('handoverList').textContent=[...counts].map(([d,n])=>`${d}: ${n}`).join(' · ');}
+  function renderHandover(){const records=readHandover(),counts=new Map();for(const r of records)counts.set(r.pickupDate,(counts.get(r.pickupDate)||0)+1);$('handoverList').textContent=[...counts].map(([d,n])=>`${d}: ${n}`).join(' · ');if(!$('handoverDate').value&&counts.size===1)$('handoverDate').value=counts.keys().next().value;}
   $('handoverSave').addEventListener('click',()=>{try{
     const day=$('handoverDate').value;if(!NBYEngine.weekEndingSaturday(day))throw Error('Invalid handover date');
     const sheets=validSourceSheets('Nike FC').filter(s=>!s.processed),rows=sheets.flatMap(s=>s.rows),available=new Set(rows.map(r=>norm(value(r,'Work Order Nbr'))).filter(Boolean));
