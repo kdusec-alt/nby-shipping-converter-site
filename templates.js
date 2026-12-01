@@ -65,6 +65,11 @@ async function fill(bytes,plans,type,summary){
         const date=root.NBYCleanDate(v);if(/^\d{4}-\d{2}-\d{2}$/.test(date))v=Date.parse(date+'T00:00:00Z')/86400000+25569;
       }else if(NBYEngine.qty(v)!==null)v=NBYEngine.qty(v);
     }
+    // Preserve the existing textual Manifest date convention when the
+    // template demonstrably uses DD-Mmm-YY, without changing source data.
+    if(type==='orders'&&NBYEngine.key(headers[j])==='MANIFEST SCAN DATE'&&oldCell?.t==='s'&&/^\d{1,2}-[A-Za-z]{3}-\d{2}$/.test(String(oldCell.v||''))){
+      const date=root.NBYCleanDate(v);if(/^\d{4}-\d{2}-\d{2}$/.test(date)){const [y,m,d]=date.split('-');v=`${d}-${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][Number(m)-1]}-${y.slice(2)}`;}
+    }
     // Cache formula results only when source explicitly supplies the output column.
     if(formula&&!Object.keys(src).some(k=>NBYEngine.key(k)===NBYEngine.key(headers[j])))v='';
     setCell(d,row,address,v,formula);

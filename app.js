@@ -231,7 +231,7 @@
     if(!/^\d{4}-\d{2}-\d{2}$/.test(target))throw Error(t('validDate'));
     const all=k=>state.sheets.filter(s=>s.kind===k&&state.files.find(f=>f.name===s.file)?.validation?.find(v=>v.sheet===s.sheet)?.valid!==false).flatMap(s=>s.rows);
     const fcCandidates=state.sheets.filter(s=>s.kind==='Nike FC');
-    const sourceDecisions={};const source=k=>{const ss=validSourceSheets(k),books=[...new Set(ss.map(s=>s.file))];let chosen=books.length===1?books[0]:state.sourceOverrides[k]||recommendedSourceBook(k,ss);if(books.length>1&&!chosen)throw Error(t('chooseSourceBook',{kind:k}));if(chosen)sourceDecisions[k]={selected:chosen,ignored:books.filter(file=>file!==chosen)};const rows=ss.filter(s=>!chosen||s.file===chosen).flatMap(s=>s.rows);return k==='UPS'?rows:NBYEngine.unique(rows);};
+    const sourceDecisions={},unresolvedSources=[];const source=k=>{const ss=validSourceSheets(k),books=[...new Set(ss.map(s=>s.file))];let chosen=books.length===1?books[0]:state.sourceOverrides[k]||recommendedSourceBook(k,ss);if(books.length>1&&!chosen){unresolvedSources.push(k);sourceDecisions[k]={selected:null,ignored:books,reason:'AMBIGUOUS_SOURCE'};return [];}if(chosen)sourceDecisions[k]={selected:chosen,ignored:books.filter(file=>file!==chosen)};const rows=ss.filter(s=>!chosen||s.file===chosen).flatMap(s=>s.rows);return k==='UPS'?rows:NBYEngine.unique(rows);};
     const sap=source('SAP ZRSD1019'), mb52Raw=source('SAP MB52'), ups=source('UPS'), sf=source('SF Baozun').filter(r=>!(norm(value(r,'Factory'))==='TOTAL'&&!value(r,'Work Order Number')&&!value(r,'Tracking Number')));
     const mb52=NBYEngine.unique(mb52Raw);
     const rawFcSheets=validSourceSheets('Nike FC').filter(s=>!s.processed);
@@ -266,6 +266,7 @@
     const confirmed=NBYEngine.confirmedHandover(handoverOrders.map(o=>({workOrder:o.wo,product:value(o.source,'Product Name'),pairs:o.ambiguous?null:o.pairQty})),targetHandover);
     const handover={pickupDate,complete:targetHandover.length>0&&targetHandover.every(e=>e.dayComplete===true)&&confirmed.unmatched.length===0&&confirmed.shipped.length===new Set(targetHandover.map(e=>norm(e.workOrder))).size,records:confirmed.shipped.map(o=>({...o,confirmed:true})),issues:[]};
     const add=(severity,category,key,detail)=>anomalies.push({嚴重度:severity,異常類型:category,工單或Tracking:key,說明:detail});
+    for(const kind of unresolvedSources)add('中','來源未提供或未通過欄位驗證',kind,t('chooseSourceBook',{kind}));
     if(orderSelection.missing.length||orderSelection.ambiguous.length){add('中','Orders Update — Missing Required Source',target,`Confirmed orders missing ${orderSelection.missing.length}; ambiguous ${orderSelection.ambiguous.length}.`);selectedOrders.length=0;}
     if(undatedRows.length&&!batchConfirmed)add('中','Manifest Scan Date 未提供','Nike FC',`${undatedRows.length} 筆僅執行工單及物流關聯；出貨日期和報表範圍需確認下載批次規則`);
     if(!selectedOrders.length)add('中','Orders Update — Missing Required Source',reportDates.orders,'No complete set of confirmed handover work orders for the selected pickup date.');
@@ -399,6 +400,14 @@
     const orderSource=r.selectedFc;
     const orderRows=cleanRows(orderSource?.ordersRows||[]).map(source=>{
       const row={...source};
+      // An undated FC snapshot may acquire a report date only after the
+      // operator explicitly confirmed its Manifest batch date. The source
+      // record remains unchanged; this value exists only in the output row.
+      const wo=norm(value(source,'Work Order Nbr'));
+      if(!cleanDate(value(source,'Manifest Scan Date'))&&(orderSource?.batchConfirmedWorkOrders||[]).includes(wo)){
+        const field=Object.keys(row).find(k=>norm(k)==='MANIFEST SCAN DATE')||'Manifest Scan Date';
+        row[field]=r.target;
+      }
       const pickup=cleanDate(value(source,'Pick up date','Pickup Date'));
       const weekEnd=NBYEngine.weekEndingSaturday(pickup);
       if(weekEnd){const name=Object.keys(row).find(k=>norm(k)===norm('Report date'))||'Report date';row[name]=weekEnd;}
