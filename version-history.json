@@ -1,5 +1,42 @@
 [
   {
+    "version": "2.1.20 Beta",
+    "buildId": "shipping-2.1.20-beta1",
+    "added": {
+      "zh": [
+        "支援確認實際交運工單與跨日報表。"
+      ],
+      "en": [
+        "Supports confirmed handover orders and cross-day reporting."
+      ],
+      "vi": [
+        "Hỗ trợ lệnh bàn giao được xác nhận và báo cáo khác ngày."
+      ]
+    },
+    "fixed": {
+      "zh": [
+        "改善樣板公式、來源辨識及報表下載。"
+      ],
+      "en": [
+        "Improves template formulas, source identification, and report downloads."
+      ],
+      "vi": [
+        "Cải thiện công thức mẫu, nhận diện nguồn và tải báo cáo."
+      ]
+    },
+    "limits": {
+      "zh": [
+        "尚未完成 Golden Sample 與瀏覽器端到端驗收；Phantom 型體及部分來源欄位待確認。"
+      ],
+      "en": [
+        "Golden Sample and browser end-to-end validation remain incomplete; Phantom mapping and some source fields need confirmation."
+      ],
+      "vi": [
+        "Chưa hoàn tất xác thực Golden Sample và trình duyệt; cần xác nhận mẫu Phantom và một số trường nguồn."
+      ]
+    }
+  },
+  {
     "version": "2.1.19 Beta",
     "buildId": "shipping-2.1.19-beta1",
     "added": {

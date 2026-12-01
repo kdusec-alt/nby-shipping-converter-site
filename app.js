@@ -21,6 +21,11 @@
   Object.assign(phraseMaps.en,{'PENDING SOURCE':'Pending source','PENDING REVIEW':'Pending review'});
   Object.assign(phraseMaps.vi,{'PENDING SOURCE':'Thiếu nguồn / chờ đối chiếu','PENDING REVIEW':'Chờ đối chiếu','AWB Source':'Nguồn AWB','Billing Document':'Chứng từ hóa đơn'});
   const languageOrder=['zh','en','vi'];
+  Object.assign(i18n.zh,{advancedDiagnostics:'進階診斷'});Object.assign(i18n.en,{advancedDiagnostics:'Advanced diagnostics'});Object.assign(i18n.vi,{advancedDiagnostics:'Chẩn đoán nâng cao'});
+  Object.assign(i18n.zh,{handoverTitle:'實際交運確認',handoverHint:'僅確認已實際交給物流的工單。可選擇本次已匯入的全部 FC 工單，或輸入部分工單；預計交運不算實際交運。',handoverDate:'實際交運日期',handoverScope:'工單範圍',handoverSelected:'指定工單',handoverAll:'目前匯入的全部 FC 工單',handoverOrders:'指定工單（每行一筆）',handoverSave:'確認並儲存交運紀錄'});
+  Object.assign(i18n.en,{handoverTitle:'Confirm actual handover',handoverHint:'Confirm only orders physically handed to the carrier. Choose all imported FC orders or specify orders; a plan is not a handover.',handoverDate:'Actual handover date',handoverScope:'Work order scope',handoverSelected:'Specified work orders',handoverAll:'All currently imported FC orders',handoverOrders:'Specified work orders (one per line)',handoverSave:'Confirm and save handover'});
+  Object.assign(i18n.vi,{handoverTitle:'Xác nhận bàn giao thực tế',handoverHint:'Chỉ xác nhận các đơn đã bàn giao cho đơn vị vận chuyển. Chọn toàn bộ đơn FC đã nhập hoặc chỉ định đơn; kế hoạch không phải bàn giao thực tế.',handoverDate:'Ngày bàn giao thực tế',handoverScope:'Phạm vi lệnh',handoverSelected:'Lệnh được chỉ định',handoverAll:'Toàn bộ lệnh FC đã nhập',handoverOrders:'Lệnh được chỉ định (mỗi dòng một lệnh)',handoverSave:'Xác nhận và lưu bàn giao'});
+  Object.assign(i18n.zh,{handoverComplete:'我確認所選工單為該交運日期全部實際出貨'});Object.assign(i18n.en,{handoverComplete:'I confirm these work orders are all actual shipments for this handover date'});Object.assign(i18n.vi,{handoverComplete:'Tôi xác nhận các lệnh đã chọn là toàn bộ hàng bàn giao thực tế trong ngày này'});
   const t=(key,params={})=>String(i18n[language]?.[key]??i18n.zh[key]??key).replace(/\{(\w+)\}/g,(_,name)=>params[name]??'');
   const uiText=text=>phraseMaps[language]?.[String(text??'')]??String(text??'');
   const status=(key,params={})=>{state.statusMessage={key,params};$('runStatus').textContent=t(key,params);};
@@ -227,22 +232,28 @@
     if(!/^\d{4}-\d{2}-\d{2}$/.test(target))throw Error(t('validDate'));
     const all=k=>state.sheets.filter(s=>s.kind===k&&state.files.find(f=>f.name===s.file)?.validation?.find(v=>v.sheet===s.sheet)?.valid!==false).flatMap(s=>s.rows);
     const fcCandidates=state.sheets.filter(s=>s.kind==='Nike FC');
-    const sourceDecisions={};const source=k=>{const ss=validSourceSheets(k),books=[...new Set(ss.map(s=>s.file))];let chosen=books.length===1?books[0]:state.sourceOverrides[k]||recommendedSourceBook(k,ss);if(books.length>1&&!chosen)throw Error(t('chooseSourceBook',{kind:k}));if(chosen)sourceDecisions[k]={selected:chosen,ignored:books.filter(file=>file!==chosen)};const rows=ss.filter(s=>!chosen||s.file===chosen).flatMap(s=>s.rows);return k==='UPS'?rows:NBYEngine.unique(rows);};
+    const sourceDecisions={},unresolvedSources=[];const source=k=>{const ss=validSourceSheets(k),books=[...new Set(ss.map(s=>s.file))];let chosen=books.length===1?books[0]:state.sourceOverrides[k]||recommendedSourceBook(k,ss);if(books.length>1&&!chosen){unresolvedSources.push(k);sourceDecisions[k]={selected:null,ignored:books,reason:'AMBIGUOUS_SOURCE'};return [];}if(chosen)sourceDecisions[k]={selected:chosen,ignored:books.filter(file=>file!==chosen)};const rows=ss.filter(s=>!chosen||s.file===chosen).flatMap(s=>s.rows);return k==='UPS'?rows:NBYEngine.unique(rows);};
     const sap=source('SAP ZRSD1019'), mb52Raw=source('SAP MB52'), ups=source('UPS'), sf=source('SF Baozun').filter(r=>!(norm(value(r,'Factory'))==='TOTAL'&&!value(r,'Work Order Number')&&!value(r,'Tracking Number')));
     const mb52=NBYEngine.unique(mb52Raw);
     const rawFcSheets=validSourceSheets('Nike FC').filter(s=>!s.processed);
     if(!rawFcSheets.length)throw Error(t('fcMissing'));
     const previousDay=new Date(target+'T00:00:00Z');previousDay.setUTCDate(previousDay.getUTCDate()-1);
-    const reportDates={orders:previousDay.toISOString().slice(0,10),data:target,statusStart:target.slice(0,8)+'01',statusEnd:target};
+    // The FC snapshot date and actual carrier handover date are distinct.
+    const pickupDate=$('handoverDate').value||target;
+    const reportDates={orders:pickupDate,data:target,statusStart:target.slice(0,8)+'01',statusEnd:target};
     const dateOf=row=>cleanDate(value(row,'Manifest Scan Date'));
     const rawRows=NBYEngine.unique(rawFcSheets.flatMap(s=>s.rows));
     const batchConfirmed=!!$('batchConfirm')?.checked;
     const undatedRows=rawRows.filter(row=>!dateOf(row));
     const confirmedBatchRows=batchConfirmed?undatedRows.filter(row=>norm(value(row,'Order State'))==='MANIFEST SCAN'):[];
-    const selectedOrders=rawRows.filter(row=>dateOf(row)===reportDates.orders);
+    const handoverEvents=readHandover(),orderSelection=NBYEngine.ordersForHandover(rawRows,handoverEvents,pickupDate);
+    const selectedOrders=orderSelection.rows;
     const selectedData=NBYEngine.unique([...rawRows.filter(row=>dateOf(row)===reportDates.data),...confirmedBatchRows]);
     const selectedStatus=NBYEngine.unique([...rawRows.filter(row=>dateOf(row)&&dateOf(row)<=target),...confirmedBatchRows]);
-    const fcRows=NBYEngine.unique([...selectedOrders,...selectedData,...selectedStatus,...undatedRows]);
+    // Keep the original FC records in the shared pool. Orders rows contain a
+    // derived Pickup Date and must not be counted as a second source record.
+    const orderIds=new Set(selectedOrders.map(row=>norm(value(row,'Work Order Nbr'))));
+    const fcRows=NBYEngine.unique([...rawRows.filter(row=>orderIds.has(norm(value(row,'Work Order Nbr')))),...selectedData,...selectedStatus,...undatedRows]);
     const selected={file:[...new Set(rawFcSheets.map(s=>s.file))].join(', '),sheet:'Multiple raw FC worksheets',rows:fcRows,processed:false};
     const selectedFc={s:selected,rows:fcRows,ordersRows:selectedOrders,dataRows:selectedData,statusRows:selectedStatus,batchConfirmedWorkOrders:confirmedBatchRows.map(row=>norm(value(row,'Work Order Nbr')))};
     const manualSheets=state.sheets.filter(s=>s.kind==='人工成品');
@@ -252,9 +263,14 @@
     const cps=cpsBooks.length===1?NBYEngine.unique(cpsSheets.flatMap(s=>s.rows.filter(row=>value(row,'Customer Reference')&&value(row,'SD Document')).map(row=>({...row,__sourceFile:s.file,__sourceSheet:s.sheet})))):[];
     const awbRows=source('AWB Map');
     const {orders,upsRows,sfRows,anomalies}=NBYEngine.reconcile({fc:NBYEngine.unique([...selectedData,...undatedRows]),sap,stock:mb52,ups,sf,awb:awbRows,td,cps,date:target,cleanDate});
+    const targetHandover=handoverEvents.filter(e=>e.confirmed===true&&e.pickupDate===pickupDate),handoverOrders=NBYEngine.reconcile({fc:rawRows,sap,stock:mb52,ups:[],sf:[],awb:[],date:target,cleanDate}).orders;
+    const confirmed=NBYEngine.confirmedHandover(handoverOrders.map(o=>({workOrder:o.wo,product:value(o.source,'Product Name'),pairs:o.ambiguous?null:o.pairQty})),targetHandover);
+    const handover={pickupDate,complete:targetHandover.length>0&&targetHandover.every(e=>e.dayComplete===true)&&confirmed.unmatched.length===0&&confirmed.shipped.length===new Set(targetHandover.map(e=>norm(e.workOrder))).size,records:confirmed.shipped.map(o=>({...o,confirmed:true})),issues:[]};
     const add=(severity,category,key,detail)=>anomalies.push({嚴重度:severity,異常類型:category,工單或Tracking:key,說明:detail});
+    for(const kind of unresolvedSources)add('中','來源未提供或未通過欄位驗證',kind,t('chooseSourceBook',{kind}));
+    if(orderSelection.missing.length||orderSelection.ambiguous.length){add('中','Orders Update — Missing Required Source',target,`Confirmed orders missing ${orderSelection.missing.length}; ambiguous ${orderSelection.ambiguous.length}.`);selectedOrders.length=0;}
     if(undatedRows.length&&!batchConfirmed)add('中','Manifest Scan Date 未提供','Nike FC',`${undatedRows.length} 筆僅執行工單及物流關聯；出貨日期和報表範圍需確認下載批次規則`);
-    if(!selectedOrders.length)add('中','Orders Update — Missing Required Source',reportDates.orders,t('missingPreviousFc',{date:reportDates.orders}));
+    if(!selectedOrders.length)add('中','Orders Update — Missing Required Source',reportDates.orders,'No complete set of confirmed handover work orders for the selected pickup date.');
     selectedFc.linked=orders.filter(o=>o.sapMatch).length;selectedFc.rate=orders.length?selectedFc.linked/orders.length:0;
 
     for(const f of state.files)if(f.error||!f.sheetCount)add('高','來源檔讀取失敗或未辨識',f.name,f.error||'沒有可辨識資料表');else if(f.validation?.some(v=>!v.valid))add('高','來源缺少必要欄位',f.name,f.validation.filter(v=>!v.valid).map(v=>`${v.sheet}: ${v.missing.join(', ')}`).join('；'));
@@ -267,7 +283,7 @@
     if(!/^\d{4}-\d{2}-\d{2}$/.test(target))throw Error('請選擇有效日期');
     const manual=validateManual(manualSheets,orders,upsRows,sfRows,mb52);
 
-    state.result={target,reportDates,sourceDecisions,orders,upsRows,sfRows,anomalies,manual,awbRows,td,cps,counts:{fcRaw:selectedFc?.s.rows.length||0,fcDate:fcRows.length,orders:orders.length,ordersRows:selectedOrders.length,dataRows:selectedData.length,statusRows:selectedStatus.length,sap:sap.length,mb52:mb52.length,ups:ups.length,sf:sf.length,manualFiles:new Set(manualSheets.map(x=>x.file)).size},selectedFc:selectedFc?{...selectedFc.s,linked:selectedFc.linked,rate:selectedFc.rate,rows:selectedFc.rows,ordersRows:selectedFc.ordersRows,dataRows:selectedFc.dataRows,statusRows:selectedFc.statusRows,batchConfirmedWorkOrders:selectedFc.batchConfirmedWorkOrders}:null};
+    state.result={target,reportDates,sourceDecisions,orders,upsRows,sfRows,anomalies,manual,awbRows,td,cps,handover,counts:{fcRaw:selectedFc?.s.rows.length||0,fcDate:fcRows.length,orders:orders.length,ordersRows:selectedOrders.length,dataRows:selectedData.length,statusRows:selectedStatus.length,sap:sap.length,mb52:mb52.length,ups:ups.length,sf:sf.length,manualFiles:new Set(manualSheets.map(x=>x.file)).size},selectedFc:selectedFc?{...selectedFc.s,linked:selectedFc.linked,rate:selectedFc.rate,rows:selectedFc.rows,ordersRows:selectedFc.ordersRows,dataRows:selectedFc.dataRows,statusRows:selectedFc.statusRows,batchConfirmedWorkOrders:selectedFc.batchConfirmedWorkOrders}:null};
     await buildOutputs(); renderResults();
   }
   function validateManual(sheets,orders,upsRows,sfRows,mb52){
@@ -369,7 +385,7 @@
   }
   const tabData=()=>{const r=state.result;switch(r.activeTab||state.activeTab){case'ups':return r.upsRows;case'sf':return r.sfRows;case'anomalies':return r.anomalies;case'manual':return r.manual.lines.length?r.manual.lines:r.manual.summaries.map(({details,...x})=>x);default:return r.orders.map(o=>({'Work Order Nbr':o.wo,'FC Scan Date':o.fcDate,Shipper:o.shipper,'Tracking Number':o.track,'SAP SD Document ZRSD':o.sapDoc,'SAP SD Document MB52':o.mbDoc,'SAP 訂單匹配':o.sapMatch?'YES':'NO','MB52 庫存紀錄匹配':o.stockMatch?'YES':'NO','UPS Tracking 匹配':o.upsStatus==='SOURCE_MISSING'?'PENDING SOURCE':o.upsStatus==='PENDING_REVIEW'?'PENDING REVIEW':o.upsMatch?'YES':'',Delivery:o.delivery,'Billing Document':o.billing,'AWB Source':o.awbSource,'AWB / Consolidation ID':o.awb,'AWB 狀態':o.awb?'有':'未填'}));}};
   function renderTable(){if(!state.result)return;const data=tabData();const q=norm($('tableSearch').value);const filtered=data.filter(row=>!q||Object.values(row).some(v=>norm(v).includes(q)));const cols=[...new Set(filtered.flatMap(Object.keys))].filter(c=>c!=='details');$('tableHead').innerHTML=`<tr>${cols.map(c=>`<th>${escapeHtml(displayText(c))}</th>`).join('')}</tr>`;$('tableBody').innerHTML=filtered.slice(0,500).map(row=>`<tr>${cols.map(c=>`<td>${formatCell(row[c])}</td>`).join('')}</tr>`).join('');$('tableCount').textContent=filtered.length>500?t('tableRowsLimited',{count:filtered.toLocaleString()}):t('tableRows',{count:filtered.toLocaleString()});}
-  function displayText(v){const s=String(v??'');return phraseMaps[language]?.[s]??s;}
+  function displayText(v){const s=v instanceof Date?v.toISOString():typeof v==='object'&&v!==null?JSON.stringify(v):String(v??'');return phraseMaps[language]?.[s]??s;}
   function formatCell(v){if(typeof v==='boolean')return `<span class="state ${v?'pass':'fail'}">${escapeHtml(v?t('yes'):t('no'))}</span>`;const s=typeof v==='object'&&v!==null?JSON.stringify(v):String(v??''),txt=displayText(s);if(['通過','已與 FC Tracking 對上','FC Tracking 一致','FC Tracking 一致；數量未認證'].includes(s))return `<span class="state pass">${escapeHtml(txt)}</span>`;if(/未匹配|不一致|重複|缺少|待檢查/.test(s))return `<span class="state warn">${escapeHtml(txt)}</span>`;return escapeHtml(txt);}
   const outputNames=['Orders Update.xlsx','Data Shipping.xlsx','Shipping Status.xlsx','UPS Reconciliation.xlsx','SF Baozun Reconciliation.xlsx','Exception Report.xlsx','Golden Sample Difference Report.xlsx'];
   async function buildOutputs(){
@@ -385,6 +401,17 @@
     const orderSource=r.selectedFc;
     const orderRows=cleanRows(orderSource?.ordersRows||[]).map(source=>{
       const row={...source};
+      // Notifications is the user-confirmed FC source for the Orders Tags column.
+      const notificationKey=Object.keys(source).find(k=>norm(k)==='NOTIFICATIONS');
+      if(notificationKey){const tagsKey=Object.keys(row).find(k=>norm(k)==='TAGS')||'Tags';row[tagsKey]=source[notificationKey]??'';}
+      // An undated FC snapshot may acquire a report date only after the
+      // operator explicitly confirmed its Manifest batch date. The source
+      // record remains unchanged; this value exists only in the output row.
+      const wo=norm(value(source,'Work Order Nbr'));
+      if(!cleanDate(value(source,'Manifest Scan Date'))&&(orderSource?.batchConfirmedWorkOrders||[]).includes(wo)){
+        const field=Object.keys(row).find(k=>norm(k)==='MANIFEST SCAN DATE')||'Manifest Scan Date';
+        row[field]=r.target;
+      }
       const pickup=cleanDate(value(source,'Pick up date','Pickup Date'));
       const weekEnd=NBYEngine.weekEndingSaturday(pickup);
       if(weekEnd){const name=Object.keys(row).find(k=>norm(k)===norm('Report date'))||'Report date';row[name]=weekEnd;}
@@ -430,7 +457,7 @@
       {Check:'Manual output row comparison',Rule:'Compare uploaded manual outputs field by field',Actual:r.manual.lines.length,Status:r.manual.lines.length?'REVIEW':'NO BASELINE',Source:'See Manual Field Differences worksheet'},
       {Check:'Expect Shipment',Rule:'Manifest date, verified SAP PAA',Actual:computedDates.map(date=>date+': '+(pairCount(totalDateOrders.get(date),date)??'UNVERIFIED')).join(', '),Status:'Review formal workbook status',Source:'Shipping Status template'},
       {Check:'Shipping Status history',Rule:'Preserve uploaded Summary and Detail shipment history',Actual:state.templates.status?'Template loaded':'No template',Status:state.templates.status?'IMPORTED':'MISSING',Source:state.sheets.find(s=>s.kind==='Shipping Status Summary')?.file||''},
-      {Check:'Actually Shipment unit',Rule:'Confirmed handover evidence required; Manifest and planned pickup are not actual shipment',Actual:'Historical values preserved',Status:'HANDOVER UNCONFIRMED',Source:'No verified handover source configured'},
+      {Check:'Actually Shipment unit',Rule:'Confirmed handover evidence required; Manifest and planned pickup are not actual shipment',Actual:r.handover?.complete?'User-confirmed complete day':'Historical values preserved',Status:r.handover?.complete?'PENDING WORKBOOK UPDATE':'HANDOVER UNCONFIRMED',Source:'User confirmation ledger'},
       {Check:'Golden Sample certification',Rule:'Independent raw FC, SAP, carrier files and manual outputs are required',Actual:'Not verified',Status:'PENDING',Source:'No independent sample in this session'}
     ];
     const pendingMappings=[];
@@ -439,7 +466,7 @@
     const make=(name, sheets)=>{const wb=XLSX.utils.book_new();for(const [sheetName,rows] of sheets){const data=rows?.length?rows:[{'Status':'No rows','Note':'No matching source rows were imported'}];const ws=XLSX.utils.json_to_sheet(data,{header:headersOf(data)});ws['!freeze']={xSplit:0,ySplit:1};if(ws['!ref'])ws['!autofilter']={ref:ws['!ref']};XLSX.utils.book_append_sheet(wb,ws,sheetName.slice(0,31));}files[name]=XLSX.write(wb,{bookType:'xlsx',type:'array',cellStyles:true});};
     if(orderRows.length)make(outputNames[0],[['Orders Update',orderRows]]);
     if(dataRows.length&&r.counts.sap>0&&r.counts.mb52>0)make(outputNames[1],[['Data Shipping',dataRows]]);
-    if(computedDates.length)make(outputNames[2],[['Summary',statusSummary],['Detail shipment',statusDetail]]);
+    if(computedDates.length||r.handover?.complete)make(outputNames[2],[['Summary',statusSummary],['Detail shipment',statusDetail]]);
     if(upsRaw.length)make(outputNames[3],[['UPS Reconciliation',upsExport],['Tracking Summary',englishRows(r.upsRows)]]);
     if(sfExport.length)make(outputNames[4],[['SF Baozun Reconciliation',sfExport]]);
     if(r.counts.manualFiles>0)make(outputNames[6],[['Golden Sample Differences',goldenDifferences],['Comparison Summary',englishRows(r.manual.summaries.map(({details,...x})=>x))]]);
@@ -453,7 +480,7 @@
       if(!files[name]){r.templateStatus.push(name+'：缺少必要來源或沒有符合資料列');continue;}
       if(template){try{if(type==='status'){let bytes=template.bytes;let productAliases={};try{productAliases=JSON.parse(localStorage.getItem('nby-product-aliases')||'{}');}catch(error){console.warn(error);}
         const resolveProduct=async(name,existing)=>{const question={zh:'找不到型體「'+name+'」。輸入既有報表中的完整型體名稱以建立對照，或輸入 NEW 新增型體。取消後保留待確認，報表仍會產生。',en:'Product '+name+' not found. Enter an exact existing product name to map, or NEW to add. Cancel to leave this product pending and continue.',vi:'Không tìm thấy '+name+'. Nhập tên sản phẩm hiện có để đối chiếu hoặc NEW để thêm. Hủy để chờ xác nhận và tiếp tục tạo báo cáo.'}[language];const answer=window.prompt(question+"\n\n"+existing.join("\n"));if(answer==null||!answer.trim())return null;if(answer.trim().toUpperCase()==='NEW')return {action:'add'};return {action:'map',target:answer.trim()};};
-        for(const date of computedDates){const verifiedPairs=pairCount(totalDateOrders.get(date),date);const products=[...productDateOrders.values()].filter(x=>x.date===date).map(x=>({product:x.product,count:x.workOrders.size}));bytes=await NBYTemplates.fill(bytes,plans,type,{date,products,verifiedPairs,productAliases,resolveProduct,pendingMappings});}if(!computedDates.length)throw Error('所選期間沒有 FC 出貨列可更新');files[name]=bytes;localStorage.setItem('nby-product-aliases',JSON.stringify(productAliases));const updated={...template,bytes:new Uint8Array(bytes)};try{state.templates[type]=await saveTemplate(type,updated);}catch(error){console.warn('Shipping history could not be saved',error);r.templateStatus.push(name+'：未能儲存歷史至瀏覽器 '+error.message);}}else files[name]=await NBYTemplates.fill(template.bytes,plans,type,{});r.templateStatus.push(name+'：原樣板格式');}catch(e){delete files[name];r.templateStatus.push(name+'：未輸出，'+e.message);}}
+        for(const date of computedDates){const verifiedPairs=pairCount(totalDateOrders.get(date),date);const products=[...productDateOrders.values()].filter(x=>x.date===date).map(x=>({product:x.product,count:x.workOrders.size}));bytes=await NBYTemplates.fill(bytes,plans,type,{date,products,verifiedPairs,productAliases,resolveProduct,pendingMappings});}if(r.handover?.complete){try{bytes=await NBYTemplates.fill(bytes,plans,type,{date:r.handover.pickupDate,products:[],verifiedPairs:null,productAliases,pendingMappings,confirmedHandover:r.handover,handoverIssues:r.handover.issues});}catch(error){r.handover.issues.push({date:r.handover.pickupDate,reason:error.message});}}if(!computedDates.length&&!r.handover?.complete)throw Error('所選期間沒有 FC 出貨列可更新');files[name]=bytes;localStorage.setItem('nby-product-aliases',JSON.stringify(productAliases));const updated={...template,bytes:new Uint8Array(bytes)};try{state.templates[type]=await saveTemplate(type,updated);}catch(error){console.warn('Shipping history could not be saved',error);r.templateStatus.push(name+'：未能儲存歷史至瀏覽器 '+error.message);}}else files[name]=await NBYTemplates.fill(template.bytes,plans,type,{});r.templateStatus.push(name+'：原樣板格式');}catch(e){delete files[name];r.templateStatus.push(name+'：未輸出，'+e.message);}}
       else {delete files[name];r.templateStatus.push(name+'：未載入樣板，無法產出正式報表'+(state.templateErrors[type]?'；'+state.templateErrors[type]:''));}
     }
     if(pendingMappings.length)r.templateStatus.push(({zh:'Shipping Status：待確認型體對照 ',en:'Shipping Status: product mappings pending review ',vi:'Shipping Status: số đối chiếu mẫu giày chờ xác nhận '})[language]+pendingMappings.length);
@@ -484,7 +511,7 @@
     r.reportStatus=[
       {name:'Orders Update',state:reportState(outputNames[0],orderRows.length>0)},
       {name:'Data Shipping',state:reportState(outputNames[1],dataRows.length>0&&r.counts.sap>0&&r.counts.mb52>0)},
-      {name:'Shipping Status',state:reportState(outputNames[2],computedDates.length>0)},
+      {name:'Shipping Status',state:files[outputNames[2]]&&(r.handover?.issues?.length||pendingMappings.length)?'Generated – Pending Review':reportState(outputNames[2],computedDates.length>0||!!r.handover?.complete)},
       {name:'UPS Reconciliation',state:reportState(outputNames[3],upsRaw.length>0)},
       {name:'SF Baozun Reconciliation',state:reportState(outputNames[4],sfExport.length>0)},
       {name:'Exception Report',state:'Generated – Pending Review'},
@@ -495,7 +522,7 @@
     testSummary.push({Check:'Output validation',Rule:'Generated workbook and source readiness still require manual row-by-row review',Actual:Object.keys(files).join(', '),Status:'PENDING MANUAL VALIDATION',Source:'Generated file list'});
     make(outputNames[5],[['Exceptions',exceptions],['Source Provenance',provenance],['UPS Booking Review',bookingReview],['Handover Pending',handoverPending],['Product Mapping Pending',pendingMappings],['SF Quantity References',englishRows(r.sfRows)],['UPS Quantity Status',englishRows(r.upsRows)],['Shipping Status Diagnostics',englishRows(statusSummary)],['Test Result',testSummary],['Template Status',r.templateStatus.map(Status=>({Status}))],['Processing Log',state.files.map(f=>({File:f.name,Bytes:f.size,ImportedAt:f.importedAt,Types:f.types.join(', '),Error:f.error||'',Validation:JSON.stringify(f.validation||[]),ReportDates:JSON.stringify(r.reportDates)}))],['Golden Sample Differences',goldenDifferences],['Golden Sample Summary',englishRows(r.manual.summaries.map(({details,...x})=>x))]]);
     await buildReady;
-    const audit={build:{...window.NBYBuild},version:window.NBYBuild.version,sapPaaByDate:Object.fromEntries(computedDates.map(date=>[date,pairCount(totalDateOrders.get(date),date)])),processedAt:new Date().toISOString(),manifestDate:r.target,reportDates:r.reportDates,upsBooking:{sourceFiles:[...new Set(bookingRows.map(row=>row.__sourceFile))],rows:bookingRows.length,bookedPairs:bookingRows.reduce((n,row)=>n+(NBYEngine.qty(value(row,'Quantity'))||0),0),status:'PLANNED_NOT_HANDOVER_CONFIRMED',review:bookingReview},tdManifest:{sourceFiles:[...new Set((r.td||[]).map(row=>row.__sourceFile))],rows:(r.td||[]).length,matchedOrders:r.orders.filter(o=>o.awbSource==='Nike TD Manifest').length},cpsSource:{sourceFiles:[...new Set((r.cps||[]).map(row=>row.__sourceFile))],rows:(r.cps||[]).length,matchedOrders:r.orders.filter(o=>o.cpsRows?.length).length},shippingStatus:{manifestAndHandoverSeparate:true,handoverEvidence:'NOT_CONFIGURED',actualShipmentUpdated:false,handoverPending,productMappingsPending:pendingMappings},preAlerts:state.sheets.filter(x=>x.kind==='Pre-alert').flatMap(x=>x.rows.filter(row=>{const mawb=String(value(row,'MAWB (1Z)')).trim(),date=cleanDate(value(row,'Pickup date')),volume=NBYEngine.qty(value(row,'Volume (pcs/ pkg)'));return mawb&&date&&volume!==null&&volume>=0&&!/^(TOTAL|合計)$/i.test(mawb);}).map(row=>({file:x.file,pickupDate:cleanDate(value(row,'Pickup date')),mawb:value(row,'MAWB (1Z)'),destination:value(row,'Dest'),volume:NBYEngine.qty(value(row,'Volume (pcs/ pkg)'))}))),batchConfirmation:{confirmed:!!r.selectedFc?.batchConfirmedWorkOrders?.length,date:r.selectedFc?.batchConfirmedWorkOrders?.length?r.target:null,workOrders:r.selectedFc?.batchConfirmedWorkOrders?.length||0},sourceSelections:r.sourceDecisions,source:state.files.map(f=>({name:f.name,size:f.size,importedAt:f.importedAt,types:f.types,validation:f.validation||[],error:f.error||''})),selectedFc:{file:r.selectedFc.file,sheet:r.selectedFc.sheet},counts:r.counts,exceptions:r.anomalies.length,templates:r.templateStatus,templateDetails:Object.fromEntries(['orders','data','status'].map(type=>{const t=state.templates[type];return [type,{file:t?.name||null,size:t?.bytes?.byteLength||0,storage:t?.storage||'missing',read:t?.read||'missing',worksheets:t?.sheets||[],applied:r.templateStatus.find(x=>x.startsWith(({orders:'Orders Update.xlsx',data:'Data Shipping.xlsx',status:'Shipping Status.xlsx'})[type]))||'',error:state.templateErrors[type]||null}]})),reportStatus:r.reportStatus,expectShipment:'MANIFEST_DATE_PAA_VERIFIED_ACTUAL_SHIPMENT_PENDING_HANDOVER_RULE',goldenSample:'NOT CERTIFIED'};
+    const audit={build:{...window.NBYBuild},version:window.NBYBuild.version,sapPaaByDate:Object.fromEntries(computedDates.map(date=>[date,pairCount(totalDateOrders.get(date),date)])),processedAt:new Date().toISOString(),manifestDate:r.target,reportDates:r.reportDates,upsBooking:{sourceFiles:[...new Set(bookingRows.map(row=>row.__sourceFile))],rows:bookingRows.length,bookedPairs:bookingRows.reduce((n,row)=>n+(NBYEngine.qty(value(row,'Quantity'))||0),0),status:'PLANNED_NOT_HANDOVER_CONFIRMED',review:bookingReview},tdManifest:{sourceFiles:[...new Set((r.td||[]).map(row=>row.__sourceFile))],rows:(r.td||[]).length,matchedOrders:r.orders.filter(o=>o.awbSource==='Nike TD Manifest').length},cpsSource:{sourceFiles:[...new Set((r.cps||[]).map(row=>row.__sourceFile))],rows:(r.cps||[]).length,matchedOrders:r.orders.filter(o=>o.cpsRows?.length).length},shippingStatus:{manifestAndHandoverSeparate:true,handoverEvidence:r.handover?.complete?'USER_CONFIRMED_COMPLETE':'PENDING',actualShipmentUpdated:!!r.handover?.applied,partialHandoverUpdated:!!r.handover?.partialApplied,handoverIssues:r.handover?.issues||[],handoverPending,productMappingsPending:pendingMappings},preAlerts:state.sheets.filter(x=>x.kind==='Pre-alert').flatMap(x=>x.rows.filter(row=>{const mawb=String(value(row,'MAWB (1Z)')).trim(),date=cleanDate(value(row,'Pickup date')),volume=NBYEngine.qty(value(row,'Volume (pcs/ pkg)'));return mawb&&date&&volume!==null&&volume>=0&&!/^(TOTAL|合計)$/i.test(mawb);}).map(row=>({file:x.file,pickupDate:cleanDate(value(row,'Pickup date')),mawb:value(row,'MAWB (1Z)'),destination:value(row,'Dest'),volume:NBYEngine.qty(value(row,'Volume (pcs/ pkg)'))}))),batchConfirmation:{confirmed:!!r.selectedFc?.batchConfirmedWorkOrders?.length,date:r.selectedFc?.batchConfirmedWorkOrders?.length?r.target:null,workOrders:r.selectedFc?.batchConfirmedWorkOrders?.length||0},sourceSelections:r.sourceDecisions,source:state.files.map(f=>({name:f.name,size:f.size,importedAt:f.importedAt,types:f.types,validation:f.validation||[],error:f.error||''})),selectedFc:{file:r.selectedFc.file,sheet:r.selectedFc.sheet},counts:r.counts,exceptions:r.anomalies.length,templates:r.templateStatus,templateDetails:Object.fromEntries(['orders','data','status'].map(type=>{const t=state.templates[type];return [type,{file:t?.name||null,size:t?.bytes?.byteLength||0,storage:t?.storage||'missing',read:t?.read||'missing',worksheets:t?.sheets||[],applied:r.templateStatus.find(x=>x.startsWith(({orders:'Orders Update.xlsx',data:'Data Shipping.xlsx',status:'Shipping Status.xlsx'})[type]))||'',error:state.templateErrors[type]||null}]})),reportStatus:r.reportStatus,expectShipment:'MANIFEST_DATE_PAA_VERIFIED_ACTUAL_SHIPMENT_PENDING_HANDOVER_RULE',goldenSample:'NOT CERTIFIED'};
     r.audit=audit;try{const history=JSON.parse(localStorage.getItem('nby-audit')||'[]');history.unshift(audit);localStorage.setItem('nby-audit',JSON.stringify(history.slice(0,30)));}catch(e){};
     r.outputFiles=files;r.outputTestSummary=testSummary;renderReportStatuses();renderOutputFiles();return files;
   }
@@ -504,12 +531,16 @@
     const root=$('reportStatuses');if(!root)return;
     const nameKeys={'Orders Update':'reportOrders','Data Shipping':'reportData','Shipping Status':'reportStatus','UPS Reconciliation':'reportUps','SF Baozun Reconciliation':'reportSf','Exception Report':'reportException','Golden Sample Difference Report':'reportGoldenDiff','Golden Sample Certification':'reportGoldenCert'};
     const stateKeys={'Missing Required Source':'reportMissing','Generated – Pending Validation':'reportGenerated','Generated – Draft Pending Validation':'reportDraft','Failed':'reportFailed','Generated – Pending Review':'reportReview','Pending – Independent Raw Source Required':'reportGolden'};
-    root.innerHTML=(state.result.templateStatus||[]).map(message=>`<div class="report-status"><span>${escapeHtml(message)}</span></div>`).join('')+(state.result.reportStatus||[]).map(x=>`<div class="report-status"><strong>${escapeHtml(t(nameKeys[x.name]||x.name))}</strong><span>${escapeHtml(t(stateKeys[x.state]||x.state))}</span></div>`).join('');
+    const primary=new Set(['Orders Update','Data Shipping','Shipping Status']);const statusHtml=x=>`<div class="report-status"><strong>${escapeHtml(t(nameKeys[x.name]||x.name))}</strong><span>${escapeHtml(t(stateKeys[x.state]||x.state))}</span></div>`;
+    root.innerHTML=(state.result.reportStatus||[]).filter(x=>primary.has(x.name)).map(statusHtml).join('');
+    $('diagnosticStatuses').innerHTML=(state.result.templateStatus||[]).map(message=>`<div class="report-status"><span>${escapeHtml(displayText(message))}</span></div>`).join('')+(state.result.reportStatus||[]).filter(x=>!primary.has(x.name)).map(statusHtml).join('');
   }
   function renderOutputFiles(){
     const root=$('outputFiles');if(!root)return;
-    root.innerHTML=Object.keys(state.result.outputFiles).map(name=>`<button class="output-file" data-output="${escapeHtml(name)}">↓ ${escapeHtml(t('download'))} ${escapeHtml(name)}</button>`).join('')+`<span class="output-note">${escapeHtml(t('outputNote'))}</span>`;
-    root.querySelectorAll('[data-output]').forEach(btn=>btn.addEventListener('click',()=>{const bytes=state.result?.outputFiles?.[btn.dataset.output];if(bytes)downloadBytes(bytes,btn.dataset.output);}));
+    const primary=new Set(['Orders Update.xlsx','Data Shipping.xlsx','Shipping Status.xlsx']),all=Object.keys(state.result.outputFiles),button=name=>`<button class="output-file" data-output="${escapeHtml(name)}">↓ ${escapeHtml(t('download'))} ${escapeHtml(name)}</button>`;
+    root.innerHTML=all.filter(name=>primary.has(name)).map(button).join('')+`<span class="output-note">${escapeHtml(t('outputNote'))}</span>`;
+    const diagnostics=$('diagnosticFiles');diagnostics.innerHTML=all.filter(name=>!primary.has(name)).map(button).join('');
+    for(const container of [root,diagnostics])container.querySelectorAll('[data-output]').forEach(btn=>btn.addEventListener('click',()=>{const bytes=state.result?.outputFiles?.[btn.dataset.output];if(bytes)downloadBytes(bytes,btn.dataset.output);}));
   }
   async function exportXlsx(){
     const files=state.result?.outputFiles||await buildOutputs();
@@ -626,7 +657,24 @@
     if(state.statusMessage)status(state.statusMessage.key,state.statusMessage.params||{});
   }
   function invalidate(){state.result=null;$('results').classList.add('hidden');status('dataChanged');}
-  $('batchConfirm').addEventListener('change',()=>{invalidate();saveRawBatchQuietly();});$('asOfDate').addEventListener('change',()=>{$('batchConfirm').checked=false;invalidate();saveRawBatchQuietly();});$('fcSource').addEventListener('change',invalidate);$('sourceOverrides').addEventListener('change',e=>{const kind=e.target.dataset.sourceOverride;if(!kind)return;state.sourceOverrides[kind]=e.target.value;invalidate();renderSourceOverrides();saveRawBatchQuietly();});['ordersDate','dataDate','statusStart','statusEnd'].forEach(id=>$(id).addEventListener('change',invalidate));
+  // Handover confirmations are explicit and remain separate from raw FC records.
+  const handoverKey='nby-handover-confirmations-v1';
+  function readHandover(){const raw=localStorage.getItem(handoverKey);if(!raw)return [];const v=JSON.parse(raw);if(!Array.isArray(v))throw Error('Invalid handover ledger');return v;}
+  function renderHandover(){const records=readHandover(),counts=new Map();for(const r of records)counts.set(r.pickupDate,(counts.get(r.pickupDate)||0)+1);$('handoverList').textContent=[...counts].map(([d,n])=>`${d}: ${n}`).join(' · ');if(!$('handoverDate').value&&counts.size===1)$('handoverDate').value=counts.keys().next().value;}
+  $('handoverSave').addEventListener('click',()=>{try{
+    const day=$('handoverDate').value;if(!NBYEngine.weekEndingSaturday(day))throw Error('Invalid handover date');
+    const sheets=validSourceSheets('Nike FC').filter(s=>!s.processed),rows=sheets.flatMap(s=>s.rows),available=new Set(rows.map(r=>norm(value(r,'Work Order Nbr'))).filter(Boolean));
+    const ids=$('handoverScope').value==='all'?[...available]:[...new Set($('handoverOrders').value.split(/[\s,;]+/).map(norm).filter(Boolean))];
+    if(!ids.length||ids.some(id=>!available.has(id)))throw Error('Select existing FC work orders');
+    const old=readHandover(),existing=new Map(old.map(r=>[norm(r.workOrder),r]));
+    if(ids.some(id=>existing.has(id)&&existing.get(id).pickupDate!==day))throw Error('Work order already confirmed on another date');
+    if(!window.confirm(({zh:`確認 ${day} 已實際交運 ${ids.length} 個工單？`,en:`Confirm actual handover of ${ids.length} work orders on ${day}?`,vi:`Xác nhận đã bàn giao ${ids.length} lệnh vào ngày ${day}?`})[language]))return;
+    const completed=$('handoverComplete').checked;if(completed&&old.some(r=>r.pickupDate===day&&!ids.includes(norm(r.workOrder))))throw Error('Complete day must include all previously confirmed orders');
+    const confirmedAt=new Date().toISOString(),sourceFiles=[...new Set(sheets.map(s=>s.file))];if(ids.some(id=>!existing.has(id)))for(const r of old)if(r.pickupDate===day)r.dayComplete=false;for(const id of ids)if(!existing.has(id))old.push({workOrder:id,pickupDate:day,confirmed:true,confirmedAt,sourceFiles});if(completed)for(const r of old)if(r.pickupDate===day)r.dayComplete=true;
+    localStorage.setItem(handoverKey,JSON.stringify(old));renderHandover();invalidate();$('handoverMessage').textContent=({zh:'確認紀錄已儲存；報表整合尚在開發。',en:'Confirmation saved; report integration is still in development.',vi:'Đã lưu xác nhận; chức năng báo cáo đang được phát triển.'})[language];
+  }catch(e){$('handoverMessage').textContent=String(e.message);}});
+  try{renderHandover();}catch(e){$('handoverMessage').textContent=String(e.message);}
+  $('handoverDate').addEventListener('change',invalidate);$('batchConfirm').addEventListener('change',()=>{invalidate();saveRawBatchQuietly();});$('asOfDate').addEventListener('change',()=>{$('batchConfirm').checked=false;invalidate();saveRawBatchQuietly();});$('fcSource').addEventListener('change',invalidate);$('sourceOverrides').addEventListener('change',e=>{const kind=e.target.dataset.sourceOverride;if(!kind)return;state.sourceOverrides[kind]=e.target.value;invalidate();renderSourceOverrides();saveRawBatchQuietly();});['ordersDate','dataDate','statusStart','statusEnd'].forEach(id=>$(id).addEventListener('change',invalidate));
   document.querySelectorAll('[data-template]').forEach(input=>input.addEventListener('change',async()=>{invalidate();const f=input.files[0];if(!f)return;state.templates[input.dataset.template]={bytes:new Uint8Array(await f.arrayBuffer()),name:f.name};try{state.templates[input.dataset.template]=await saveTemplate(input.dataset.template,state.templates[input.dataset.template]);delete state.templateErrors[input.dataset.template];}catch(error){console.warn(error);delete state.templates[input.dataset.template];state.templateErrors[input.dataset.template]=error.message;$('runStatus').textContent=error.message;renderTemplateNames();return;}renderTemplateNames();status('templateLoaded',{name:f.name});}));
   const clearReplacement=kind=>{const old=state.files.filter(f=>f.expectedKind===kind||f.types?.includes(kind));const names=new Set(old.map(f=>f.name));state.files=state.files.filter(f=>!names.has(f.name));state.sheets=state.sheets.filter(s=>!names.has(s.file));state.replacingKind='';renderSources();renderSourceChoices();};
   document.querySelectorAll('[data-source-file]').forEach(input=>input.addEventListener('change',async e=>{const kind=input.dataset.sourceFile;if(state.replacingKind===kind)clearReplacement(kind);await ingest(e.target.files,kind);input.value='';}));

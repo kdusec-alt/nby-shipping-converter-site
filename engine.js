@@ -103,7 +103,28 @@ function weekEndingSaturday(date){
  if(!Number.isFinite(d.getTime())||d.toISOString().slice(0,10)!==date)return '';
  d.setUTCDate(d.getUTCDate()+((6-d.getUTCDay()+7)%7));return d.toISOString().slice(0,10);
 }
-const api={key,val,qty,unique,carrier,reconcile,weekEndingSaturday,parseBookingBody,bookingReconciliation};root.NBYEngine=api;if(typeof module!=='undefined')module.exports=api;
+// Only explicit confirmations count as handover; plans are never accepted as proof.
+// A conflicting duplicate is reported rather than silently choosing a date.
+function confirmedHandover(manifest,evidence){
+ const byOrder=new Map();
+ for(const row of manifest){const id=key(row.workOrder);if(!id||byOrder.has(id))throw Error('Missing or duplicate manifest work order');byOrder.set(id,row);}
+ const events=new Map();
+ for(const e of evidence){if(e.confirmed!==true)continue;const id=key(e.workOrder),date=String(e.pickupDate||'');if(!id)throw Error('Confirmed handover missing work order');if(!weekEndingSaturday(date))throw Error('Invalid confirmed handover date');if(events.has(id)&&events.get(id)!==date)throw Error('Conflicting confirmed handover dates');events.set(id,date);}
+ const shipped=[],pending=[],unmatched=[];
+ for(const [id,date] of events){const row=byOrder.get(id);if(!row||!Number.isFinite(row.pairs)||row.pairs<0||!String(row.product||'').trim()){unmatched.push({workOrder:id,pickupDate:date,reason:'MISSING_SOURCE_PRODUCT_OR_VERIFIED_QUANTITY'});continue;}shipped.push({...row,workOrder:id,pickupDate:date});}
+ const accepted=new Set(shipped.map(x=>x.workOrder));for(const [id,row] of byOrder)if(!accepted.has(id))pending.push(row);
+ return {shipped,pending,unmatched};
+}
+function ordersForHandover(fc,evidence,pickupDate){
+ if(!weekEndingSaturday(pickupDate))throw Error('Invalid pickup date');
+ const selected=evidence.filter(e=>e.confirmed===true&&e.pickupDate===pickupDate),wanted=new Set(selected.map(e=>key(e.workOrder)));
+ if(wanted.has(''))throw Error('Confirmed work order is empty');
+ const dates=new Map();for(const e of evidence){if(e.confirmed!==true)continue;const id=key(e.workOrder);if(dates.has(id)&&dates.get(id)!==e.pickupDate)throw Error('Conflicting confirmed handover dates');dates.set(id,e.pickupDate);}
+ const byOrder=index(fc,r=>val(r,'Work Order Nbr')),rows=[],missing=[],ambiguous=[];
+ for(const id of wanted){const found=unique(byOrder.get(id)||[]);if(!found.length){missing.push(id);continue;}if(found.length!==1){ambiguous.push(id);continue;}const row={...found[0]},field=Object.keys(row).find(k=>key(k)==='PICK UP DATE'||key(k)==='PICKUP DATE')||'Pick up date';row[field]=pickupDate;rows.push(row);}
+ return {rows,missing,ambiguous};
+}
+const api={key,val,qty,unique,carrier,reconcile,weekEndingSaturday,parseBookingBody,bookingReconciliation,confirmedHandover,ordersForHandover};root.NBYEngine=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof window!=='undefined'?window:globalThis);
 
 
