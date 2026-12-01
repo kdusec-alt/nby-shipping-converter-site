@@ -49,8 +49,15 @@ async function fill(bytes,plans,type,summary){
    const src=plan.rows[i];
    for(let j=0;j<headers.length;j++){
     const address=XLSX.utils.encode_col(j)+rowNum,cell=list(row,'c').find(c=>c.getAttribute('r')===address),f=cell&&list(cell,'f')[0];
-    if(f&&f.hasAttribute('t'))throw Error(target.name+' 有共享或陣列公式，需確認樣板');
-    const formula=f?shift(f.textContent,rowNum-oldNum):null;
+    // SheetJS expands shared formulas to the formula of each original cell.
+    // Write them as individual formulas after moving rows; reject arrays and
+    // any shared follower for which the expanded expression is unavailable.
+    const formulaType=f?.getAttribute('t');
+    if(formulaType&&formulaType!=='shared'&&formulaType!=='normal')throw Error(target.name+' 有未支援的陣列或特殊公式');
+    const originalFormula=formulaType==='shared'?sheet[XLSX.utils.encode_col(j)+oldNum]?.f:f?.textContent;
+    if(f&&!originalFormula)throw Error(target.name+' 無法安全展開共享公式');
+    if(formulaType==='shared'&&!/^\$?[A-Z]{1,3}\$?[1-9]\d*$/i.test(originalFormula.trim()))throw Error(target.name+' 共享公式結構尚未驗證');
+    const formula=f?shift(originalFormula,rowNum-oldNum):null;
     let v=NBYEngine.val(src,headers[j]);
     const oldCell=sheet[XLSX.utils.encode_col(j)+oldNum];
     if(v!==''&&oldCell?.t==='n'){
