@@ -14,6 +14,15 @@ function setCell(d,row,address,v,formula){
  if(typeof v==='number'){node('v',v);return;}
  c.setAttribute('t','inlineStr');const is=node('is',''),t=d.createElementNS(d.documentElement.namespaceURI,'t');t.setAttributeNS('http://www.w3.org/XML/1998/namespace','xml:space','preserve');t.textContent=String(v);is.appendChild(t);
 }
+function setStatusCell(d,row,address,v){
+ const existed=list(row,'c').some(c=>c.getAttribute('r')===address);
+ setCell(d,row,address,v);
+ if(!existed){
+  const c=list(row,'c').find(x=>x.getAttribute('r')===address),index=XLSX.utils.decode_cell(address).c+1;
+  const column=list(d,'col').find(x=>Number(x.getAttribute('min'))<=index&&Number(x.getAttribute('max'))>=index);
+  const style=row.getAttribute('s')??column?.getAttribute('style');if(style!=null)c.setAttribute('s',style);
+ }
+}
 function shift(formula,delta){
  // Only shift row references outside quoted strings; absolute rows remain fixed.
  return formula.split(/("(?:[^"]|"")*")/).map((s,i)=>i%2?s:s.replace(/(\$?[A-Z]{1,3})(\$?)([1-9]\d*)\b/g,(m,c,a,r)=>a?m:c+(Number(r)+delta))).join('');
@@ -49,6 +58,8 @@ async function fill(bytes,plans,type,summary){
    const src=plan.rows[i];
    for(let j=0;j<headers.length;j++){
     const address=XLSX.utils.encode_col(j)+rowNum,cell=list(row,'c').find(c=>c.getAttribute('r')===address),f=cell&&list(cell,'f')[0];
+    // Preserve the unlabelled BA2 template cell, including style and content.
+    if(type==='orders'&&address==='BA2'&&!String(heads[j]??'').trim())continue;
     // SheetJS expands shared formulas to the formula of each original cell.
     // Write them as individual formulas after moving rows; reject arrays and
     // any shared follower for which the expanded expression is unavailable.
@@ -65,6 +76,9 @@ async function fill(bytes,plans,type,summary){
         const date=root.NBYCleanDate(v);if(/^\d{4}-\d{2}-\d{2}$/.test(date))v=Date.parse(date+'T00:00:00Z')/86400000+25569;
       }else if(NBYEngine.qty(v)!==null)v=NBYEngine.qty(v);
     }
+    // Orders Update FOB is text in the reference workbook. Use the source
+    // string directly, without numeric conversion or rounding.
+    if(type==='orders'&&NBYEngine.key(headers[j])==='FOB')v=String(NBYEngine.val(src,headers[j]));
     // Preserve the existing textual Manifest date convention when the
     // template demonstrably uses DD-Mmm-YY, without changing source data.
     if(type==='orders'&&NBYEngine.key(headers[j])==='MANIFEST SCAN DATE'&&oldCell?.t==='s'&&/^\d{1,2}-[A-Za-z]{3}-\d{2}$/.test(String(oldCell.v||''))){
@@ -73,6 +87,11 @@ async function fill(bytes,plans,type,summary){
     // Cache formula results only when source explicitly supplies the output column.
     if(formula&&!Object.keys(src).some(k=>NBYEngine.key(k)===NBYEngine.key(headers[j])))v='';
     setCell(d,row,address,v,formula);
+    // The reference stores empty Tags as an explicit empty string.
+    if(type==='orders'&&NBYEngine.key(headers[j])==='TAGS'&&v===''&&!formula){
+      const empty=list(row,'c').find(c=>c.getAttribute('r')===address);
+      empty.setAttribute('t','inlineStr');const is=d.createElementNS(d.documentElement.namespaceURI,'is'),t=d.createElementNS(d.documentElement.namespaceURI,'t');is.appendChild(t);empty.appendChild(is);
+    }
    }
    sd.appendChild(row);
   }
@@ -160,11 +179,12 @@ async function fill(bytes,plans,type,summary){
    if(good){
     const ab=actualBlocks[0],end=dg.findIndex((r,i)=>i>ab.header&&NBYEngine.key(r[ab.productColumn])==='TOTAL');
     const groups=new Map();for(const r of records){const name=summary.productAliases?.[NBYEngine.key(r.product)]||r.product;const k=canonical(name);groups.set(k,(groups.get(k)||0)+r.pairs);}
-    const writes=[];if(end<0){fail('MISSING_TOTAL_ROW');good=false;}
-    if(good)for(const [name,count] of groups){const candidates=[];for(let i=ab.header+1;i<end;i++)if(canonical(dg[i][ab.productColumn])===name)candidates.push(i);if(candidates.length!==1){fail('PRODUCT_NOT_UNIQUELY_MAPPED');good=false;break;}const i=candidates[0],address=XLSX.utils.encode_cell({r:i,c:ab.dateColumn}),cell=ds[address],row=list(body,'row').find(x=>Number(x.getAttribute('r'))===i+1);if(!row||cell?.f||(cell&&cell.v!==''&&cell.v!=null&&Number(cell.v)!==count)){fail('DETAIL_CELL_CONFLICT');good=false;break;}writes.push({row,address,count});}
+    const writes=[];let incomplete=false;if(end<0){fail('MISSING_TOTAL_ROW');good=false;}
+    if(good)for(const [name,count] of groups){const candidates=[];for(let i=ab.header+1;i<end;i++)if(canonical(dg[i][ab.productColumn])===name)candidates.push(i);if(candidates.length!==1){issues.push({date:day,product:name,reason:'PRODUCT_NOT_UNIQUELY_MAPPED'});incomplete=true;continue;}const i=candidates[0],address=XLSX.utils.encode_cell({r:i,c:ab.dateColumn}),cell=ds[address],row=list(body,'row').find(x=>Number(x.getAttribute('r'))===i+1);if(!row||cell?.f||(cell&&cell.v!==''&&cell.v!=null&&Number(cell.v)!==count)){issues.push({date:day,product:name,reason:'DETAIL_CELL_CONFLICT'});incomplete=true;continue;}writes.push({row,address,count});}
     const addr=XLSX.utils.encode_cell({r:summaryRows[0],c:ac}),old=ss[addr],sum=records.reduce((a,r)=>a+r.pairs,0),sumRow=list(sd,'row').find(x=>Number(x.getAttribute('r'))===summaryRows[0]+1);
-    if(good&&(!sumRow||old?.f||(old&&old.v!==''&&old.v!=null&&Number(old.v)!==sum))){fail('SUMMARY_CELL_CONFLICT');good=false;}
-    if(good){for(const w of writes)setCell(dd,w.row,w.address,w.count);setCell(sd,sumRow,addr,sum);zip.file(target.path,text(sd));handover.applied=true;}
+    if(good&&!incomplete&&(!sumRow||old?.f||(old&&old.v!==''&&old.v!=null&&Number(old.v)!==sum))){fail('SUMMARY_CELL_CONFLICT');good=false;}
+    if(good){for(const w of writes)setStatusCell(dd,w.row,w.address,w.count);if(incomplete){handover.partialApplied=writes.length>0;}else{setStatusCell(sd,sumRow,addr,sum);zip.file(target.path,text(sd));handover.applied=true;}}
+
    }
   }
   zip.file(detail.path,text(dd));
