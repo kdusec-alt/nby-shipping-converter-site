@@ -115,7 +115,16 @@ function confirmedHandover(manifest,evidence){
  const accepted=new Set(shipped.map(x=>x.workOrder));for(const [id,row] of byOrder)if(!accepted.has(id))pending.push(row);
  return {shipped,pending,unmatched};
 }
-const api={key,val,qty,unique,carrier,reconcile,weekEndingSaturday,parseBookingBody,bookingReconciliation,confirmedHandover};root.NBYEngine=api;if(typeof module!=='undefined')module.exports=api;
+function ordersForHandover(fc,evidence,pickupDate){
+ if(!weekEndingSaturday(pickupDate))throw Error('Invalid pickup date');
+ const selected=evidence.filter(e=>e.confirmed===true&&e.pickupDate===pickupDate),wanted=new Set(selected.map(e=>key(e.workOrder)));
+ if(wanted.has(''))throw Error('Confirmed work order is empty');
+ const dates=new Map();for(const e of evidence){if(e.confirmed!==true)continue;const id=key(e.workOrder);if(dates.has(id)&&dates.get(id)!==e.pickupDate)throw Error('Conflicting confirmed handover dates');dates.set(id,e.pickupDate);}
+ const byOrder=index(fc,r=>val(r,'Work Order Nbr')),rows=[],missing=[],ambiguous=[];
+ for(const id of wanted){const found=unique(byOrder.get(id)||[]);if(!found.length){missing.push(id);continue;}if(found.length!==1){ambiguous.push(id);continue;}const row={...found[0]},field=Object.keys(row).find(k=>key(k)==='PICK UP DATE'||key(k)==='PICKUP DATE')||'Pick up date';row[field]=pickupDate;rows.push(row);}
+ return {rows,missing,ambiguous};
+}
+const api={key,val,qty,unique,carrier,reconcile,weekEndingSaturday,parseBookingBody,bookingReconciliation,confirmedHandover,ordersForHandover};root.NBYEngine=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof window!=='undefined'?window:globalThis);
 
 

@@ -236,13 +236,14 @@
     const rawFcSheets=validSourceSheets('Nike FC').filter(s=>!s.processed);
     if(!rawFcSheets.length)throw Error(t('fcMissing'));
     const previousDay=new Date(target+'T00:00:00Z');previousDay.setUTCDate(previousDay.getUTCDate()-1);
-    const reportDates={orders:previousDay.toISOString().slice(0,10),data:target,statusStart:target.slice(0,8)+'01',statusEnd:target};
+    const reportDates={orders:target,data:target,statusStart:target.slice(0,8)+'01',statusEnd:target};
     const dateOf=row=>cleanDate(value(row,'Manifest Scan Date'));
     const rawRows=NBYEngine.unique(rawFcSheets.flatMap(s=>s.rows));
     const batchConfirmed=!!$('batchConfirm')?.checked;
     const undatedRows=rawRows.filter(row=>!dateOf(row));
     const confirmedBatchRows=batchConfirmed?undatedRows.filter(row=>norm(value(row,'Order State'))==='MANIFEST SCAN'):[];
-    const selectedOrders=rawRows.filter(row=>dateOf(row)===reportDates.orders);
+    const handoverEvents=readHandover(),orderSelection=NBYEngine.ordersForHandover(rawRows,handoverEvents,target);
+    const selectedOrders=orderSelection.rows;
     const selectedData=NBYEngine.unique([...rawRows.filter(row=>dateOf(row)===reportDates.data),...confirmedBatchRows]);
     const selectedStatus=NBYEngine.unique([...rawRows.filter(row=>dateOf(row)&&dateOf(row)<=target),...confirmedBatchRows]);
     const fcRows=NBYEngine.unique([...selectedOrders,...selectedData,...selectedStatus,...undatedRows]);
@@ -256,8 +257,9 @@
     const awbRows=source('AWB Map');
     const {orders,upsRows,sfRows,anomalies}=NBYEngine.reconcile({fc:NBYEngine.unique([...selectedData,...undatedRows]),sap,stock:mb52,ups,sf,awb:awbRows,td,cps,date:target,cleanDate});
     const add=(severity,category,key,detail)=>anomalies.push({嚴重度:severity,異常類型:category,工單或Tracking:key,說明:detail});
+    if(orderSelection.missing.length||orderSelection.ambiguous.length){add('中','Orders Update — Missing Required Source',target,`Confirmed orders missing ${orderSelection.missing.length}; ambiguous ${orderSelection.ambiguous.length}.`);selectedOrders.length=0;}
     if(undatedRows.length&&!batchConfirmed)add('中','Manifest Scan Date 未提供','Nike FC',`${undatedRows.length} 筆僅執行工單及物流關聯；出貨日期和報表範圍需確認下載批次規則`);
-    if(!selectedOrders.length)add('中','Orders Update — Missing Required Source',reportDates.orders,t('missingPreviousFc',{date:reportDates.orders}));
+    if(!selectedOrders.length)add('中','Orders Update — Missing Required Source',reportDates.orders,'No complete set of confirmed handover work orders for the selected pickup date.');
     selectedFc.linked=orders.filter(o=>o.sapMatch).length;selectedFc.rate=orders.length?selectedFc.linked/orders.length:0;
 
     for(const f of state.files)if(f.error||!f.sheetCount)add('高','來源檔讀取失敗或未辨識',f.name,f.error||'沒有可辨識資料表');else if(f.validation?.some(v=>!v.valid))add('高','來源缺少必要欄位',f.name,f.validation.filter(v=>!v.valid).map(v=>`${v.sheet}: ${v.missing.join(', ')}`).join('；'));
