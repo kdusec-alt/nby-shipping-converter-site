@@ -1,5 +1,42 @@
 [
   {
+    "version": "2.1.20 Beta 5",
+    "buildId": "shipping-2.1.20-beta5",
+    "added": {
+      "zh": [
+        "支援本機資料備份與恢復。"
+      ],
+      "en": [
+        "Adds local backup and restore."
+      ],
+      "vi": [
+        "Thêm sao lưu và khôi phục cục bộ."
+      ]
+    },
+    "fixed": {
+      "zh": [
+        "改善跨日批次讀取與缺少交運資料時的報表產出。"
+      ],
+      "en": [
+        "Improves cross-day batch retrieval and report output when handover data is missing."
+      ],
+      "vi": [
+        "Cải thiện tải lô khác ngày và tạo báo cáo khi thiếu dữ liệu bàn giao."
+      ]
+    },
+    "limits": {
+      "zh": [
+        "實際瀏覽器跨日及三份人工報表完整驗收尚未完成。"
+      ],
+      "en": [
+        "Real-browser cross-day testing and full manual workbook validation remain incomplete."
+      ],
+      "vi": [
+        "Chưa hoàn tất kiểm thử khác ngày trên trình duyệt và đối chiếu đầy đủ báo cáo thủ công."
+      ]
+    }
+  },
+  {
     "version": "2.1.20 Beta 4",
     "buildId": "shipping-2.1.20-beta4",
     "added": {

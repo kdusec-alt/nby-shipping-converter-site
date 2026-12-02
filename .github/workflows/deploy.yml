@@ -28,7 +28,7 @@ jobs:
       - run: node --test tests/week-ending.test.cjs tests/td-manifest.test.cjs tests/booking.test.cjs tests/handover-confirmed.test.cjs
       - run: node tests/shared-formula.cjs
       - run: node tests/booking-msg.cjs
-      - run: node tests/raw-batch.cjs && node tests/batch-archive.cjs
+      - run: node tests/raw-batch.cjs && node tests/batch-archive.cjs && node tests/backup.cjs
       - run: node tests/results-ui.cjs && node tests/handover-ui.cjs
       - run: node --check app.js && node --check engine.js && node --check templates.js && node --check version-panel.js
       - run: node scripts/build-release.cjs

@@ -688,6 +688,33 @@
   function invalidate(){state.result=null;$('results').classList.add('hidden');status('dataChanged');}
   // Handover confirmations are explicit and remain separate from raw FC records.
   const handoverKey='nby-handover-confirmations-v1';
+  Object.assign(i18n.zh,{backupTitle:'本機資料備份與恢復',backupExport:'下載備份',backupImport:'恢復備份'});
+  Object.assign(i18n.en,{backupTitle:'Local backup and restore',backupExport:'Download backup',backupImport:'Restore backup'});
+  Object.assign(i18n.vi,{backupTitle:'Sao lưu và khôi phục cục bộ',backupExport:'Tải bản sao lưu',backupImport:'Khôi phục bản sao lưu'});
+  const backupMessage=(zh,en,vi)=>{$('backupMessage').textContent=({zh,en,vi})[language];};
+  const batchKeys=async()=>{const db=await batchDb;return await new Promise((resolve,reject)=>{const q=db.transaction('batch','readonly').objectStore('batch').getAllKeys();q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);});};
+  const batchGet=async key=>{const db=await batchDb;return await new Promise((resolve,reject)=>{const q=db.transaction('batch','readonly').objectStore('batch').get(key);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);});};
+  async function exportBackup(){
+    const zip=new JSZip(),keys=(await batchKeys()).filter(k=>k==='current'||typeof k==='string'&&/^date:\d{4}-\d{2}-\d{2}$/.test(k));
+    const batches=[];for(const key of keys){const snapshot=await batchGet(key);if(snapshot)batches.push({key,snapshot});}
+    const templates={};for(const type of ['orders','data','status']){const saved=await readTemplate(type);if(saved){checkTemplate(type,saved);templates[type]={name:saved.name};zip.file('templates/'+type+'.xlsx',new Uint8Array(saved.bytes));}}
+    zip.file('backup.json',JSON.stringify({format:'NBY-BACKUP-1',batches,templates,handover:localStorage.getItem(handoverKey),aliases:localStorage.getItem('nby-product-aliases')},(key,value)=>key==='sourceFile'?undefined:value));
+    const blob=await zip.generateAsync({type:'blob'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='NBY_Shipping_Backup.zip';a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);
+  }
+  async function importBackup(file){
+    if(state.files.length||(await batchKeys()).length||(await Promise.all(['orders','data','status'].map(readTemplate))).some(Boolean)||localStorage.getItem(handoverKey)||localStorage.getItem('nby-product-aliases'))throw Error('RESTORE_REQUIRES_EMPTY');
+    const zip=await JSZip.loadAsync(await file.arrayBuffer()),entry=zip.file('backup.json');if(!entry)throw Error('INVALID_BACKUP');
+    const data=JSON.parse(await entry.async('string'));if(data.format!=='NBY-BACKUP-1'||!Array.isArray(data.batches)||!data.templates||typeof data.templates!=='object')throw Error('INVALID_BACKUP');
+    const seen=new Set();for(const item of data.batches){if(!item||typeof item.key!=='string'||!(item.key==='current'||/^date:\d{4}-\d{2}-\d{2}$/.test(item.key))||seen.has(item.key)||!item.snapshot||!Array.isArray(item.snapshot.files)||!Array.isArray(item.snapshot.sheets))throw Error('INVALID_BACKUP');seen.add(item.key);}
+    const templates={};for(const type of ['orders','data','status'])if(data.templates[type]){const entry=zip.file('templates/'+type+'.xlsx');if(!entry)throw Error('INVALID_BACKUP');const bytes=await entry.async('uint8array');checkTemplate(type,{bytes});templates[type]={name:String(data.templates[type].name||type+'.xlsx'),bytes};}
+    if(data.handover!=null&&!Array.isArray(JSON.parse(data.handover)))throw Error('INVALID_BACKUP');if(data.aliases!=null&&(typeof JSON.parse(data.aliases)!=='object'||Array.isArray(JSON.parse(data.aliases))))throw Error('INVALID_BACKUP');
+    const db=await batchDb;await new Promise((resolve,reject)=>{const tx=db.transaction('batch','readwrite'),store=tx.objectStore('batch');for(const item of data.batches)store.put(item.snapshot,item.key);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error('RESTORE_FAILED'));});
+    for(const [type,template] of Object.entries(templates))state.templates[type]=await saveTemplate(type,template);
+    if(data.handover)localStorage.setItem(handoverKey,data.handover);if(data.aliases)localStorage.setItem('nby-product-aliases',data.aliases);
+    await restoreRawBatch();await refreshSavedBatchChoices();renderTemplateNames();renderHandover();
+  }
+  $('backupExport').addEventListener('click',()=>exportBackup().then(()=>backupMessage('已下載備份，請妥善保存。','Backup downloaded. Store it securely.','Đã tải bản sao lưu. Hãy lưu giữ an toàn.')).catch(e=>backupMessage('備份失敗：'+e.message,'Backup failed: '+e.message,'Sao lưu thất bại: '+e.message)));
+  $('backupImport').addEventListener('change',async e=>{const file=e.target.files[0];if(!file)return;try{await importBackup(file);backupMessage('備份已恢復。','Backup restored.','Đã khôi phục bản sao lưu.');}catch(error){const conflict=error.message==='RESTORE_REQUIRES_EMPTY';backupMessage(conflict?'為保護現有資料，請在空白瀏覽器恢復備份。':'恢復失敗：'+error.message,conflict?'Restore to an empty browser to protect existing data.':'Restore failed: '+error.message,conflict?'Khôi phục trên trình duyệt trống để bảo vệ dữ liệu hiện có.':'Khôi phục thất bại: '+error.message);}finally{e.target.value='';}});
   function readHandover(){const raw=localStorage.getItem(handoverKey);if(!raw)return [];const v=JSON.parse(raw);if(!Array.isArray(v))throw Error('Invalid handover ledger');return v;}
   function renderHandover(){const records=readHandover(),counts=new Map();for(const r of records)counts.set(r.pickupDate,(counts.get(r.pickupDate)||0)+1);$('handoverList').textContent=[...counts].map(([d,n])=>`${d}: ${n}`).join(' · ');if(!$('handoverDate').value&&counts.size===1)$('handoverDate').value=counts.keys().next().value;}
   $('handoverSave').addEventListener('click',async()=>{try{
