@@ -255,7 +255,7 @@
     const confirmedIds=new Set(orderSelection.rows.map(row=>norm(value(row,'Work Order Nbr'))));
     const fallbackRows=selectedData.length?selectedData:rawRows.filter(row=>!dateOf(row));
     // A confirmed pickup batch must not be combined with today's unconfirmed FC.
-    const selectedOrders=orderSelection.rows.length?orderSelection.rows:[];
+    const selectedOrders=orderSelection.rows.length?orderSelection.rows:fallbackRows;
     const selectedStatus=NBYEngine.unique([...rawRows.filter(row=>dateOf(row)&&dateOf(row)<=target),...confirmedBatchRows]);
     // Keep the original FC records in the shared pool. Orders rows contain a
     // derived Pickup Date and must not be counted as a second source record.
@@ -580,14 +580,14 @@
   });
   async function readArchivedHandover(events,pickupDate){
     const ids=new Set(events.filter(e=>e.confirmed===true&&e.pickupDate===pickupDate).map(e=>norm(e.workOrder)).filter(Boolean));
-    const result={fc:[],sap:[],stock:[]};if(!ids.size)return result;
+    const result={fc:[],sap:[],stock:[]};
     try{
       const db=await batchDb;
       const keys=await new Promise((resolve,reject)=>{const q=db.transaction('batch','readonly').objectStore('batch').getAllKeys();q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);});
       const saved=await Promise.all(keys.filter(k=>typeof k==='string'&&/^date:\d{4}-\d{2}-\d{2}$/.test(k)).map(key=>new Promise((resolve,reject)=>{const q=db.transaction('batch','readonly').objectStore('batch').get(key);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);}))); 
       for(const batch of saved){
         const sheets=(batch?.sheets||[]).filter(s=>!s.processed);
-        const fc=sheets.filter(s=>s.kind==='Nike FC').flatMap(s=>s.rows||[]).filter(row=>ids.has(norm(value(row,'Work Order Nbr'))));
+        const fc=sheets.filter(s=>s.kind==='Nike FC').flatMap(s=>s.rows||[]).filter(row=>!ids.size||ids.has(norm(value(row,'Work Order Nbr'))));
         if(!fc.length)continue;
         const matchedIds=new Set(fc.map(row=>norm(value(row,'Work Order Nbr'))));
         const sap=sheets.filter(s=>s.kind==='SAP ZRSD1019').flatMap(s=>s.rows||[]).filter(row=>matchedIds.has(norm(value(row,'Customer Reference'))));
@@ -690,10 +690,12 @@
   const handoverKey='nby-handover-confirmations-v1';
   function readHandover(){const raw=localStorage.getItem(handoverKey);if(!raw)return [];const v=JSON.parse(raw);if(!Array.isArray(v))throw Error('Invalid handover ledger');return v;}
   function renderHandover(){const records=readHandover(),counts=new Map();for(const r of records)counts.set(r.pickupDate,(counts.get(r.pickupDate)||0)+1);$('handoverList').textContent=[...counts].map(([d,n])=>`${d}: ${n}`).join(' · ');if(!$('handoverDate').value&&counts.size===1)$('handoverDate').value=counts.keys().next().value;}
-  $('handoverSave').addEventListener('click',()=>{try{
+  $('handoverSave').addEventListener('click',async()=>{try{
     const day=$('handoverDate').value;if(!NBYEngine.weekEndingSaturday(day))throw Error('Invalid handover date');
-    const sheets=validSourceSheets('Nike FC').filter(s=>!s.processed),rows=sheets.flatMap(s=>s.rows),available=new Set(rows.map(r=>norm(value(r,'Work Order Nbr'))).filter(Boolean));
-    const ids=$('handoverScope').value==='all'?[...available]:[...new Set($('handoverOrders').value.split(/[\s,;]+/).map(norm).filter(Boolean))];
+    const sheets=validSourceSheets('Nike FC').filter(s=>!s.processed),rows=sheets.flatMap(s=>s.rows),currentIds=new Set(rows.map(r=>norm(value(r,'Work Order Nbr'))).filter(Boolean));
+    const ids=$('handoverScope').value==='all'?[...currentIds]:[...new Set($('handoverOrders').value.split(/[\s,;]+/).map(norm).filter(Boolean))];
+    let available=currentIds;
+    if(ids.some(id=>!currentIds.has(id))){const archived=await readArchivedHandover([],day);available=new Set([...currentIds,...archived.fc.map(r=>norm(value(r,'Work Order Nbr'))).filter(Boolean)]);}
     if(!ids.length||ids.some(id=>!available.has(id)))throw Error('Select existing FC work orders');
     const old=readHandover(),existing=new Map(old.map(r=>[norm(r.workOrder),r]));
     if(ids.some(id=>existing.has(id)&&existing.get(id).pickupDate!==day))throw Error('Work order already confirmed on another date');
