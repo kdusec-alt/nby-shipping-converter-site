@@ -1,5 +1,36 @@
 [
   {
+    "version": "2.1.20 Beta 4",
+    "buildId": "shipping-2.1.20-beta4",
+    "added": {
+      "zh": [],
+      "en": [],
+      "vi": []
+    },
+    "fixed": {
+      "zh": [
+        "舊版固定樣板自動恢復 AWB 五欄及工作表順序。"
+      ],
+      "en": [
+        "Restore the five AWB columns and sheet order in older saved templates."
+      ],
+      "vi": [
+        "Khôi phục năm cột AWB và thứ tự trang trong mẫu cũ đã lưu."
+      ]
+    },
+    "limits": {
+      "zh": [
+        "人工 Golden Sample 仍有差異；缺少的物流及交運資料需人工補登。"
+      ],
+      "en": [
+        "Differences from the manual Golden Sample remain; missing carrier and pickup details require manual completion."
+      ],
+      "vi": [
+        "Vẫn còn khác biệt với Golden Sample thủ công; cần bổ sung thông tin vận chuyển và lấy hàng còn thiếu."
+      ]
+    }
+  },
+  {
     "version": "2.1.20 Beta 3",
     "buildId": "shipping-2.1.20-beta3",
     "added": {

@@ -52,10 +52,14 @@ async function fill(bytes,plans,type,summary){
   if(type==='status')continue;
   if(headerAt<0)continue;
   const heads=grid[headerAt],keys=heads.map(NBYEngine.key),kind=keys.includes('WORK ORDER NBR')?'fc':keys.includes('CUSTOMER REFERENCE')?'sap':keys.includes('ORDERNUMBER')?'awb':keys.includes('SD DOCUMENT')&&keys.includes('MATERIAL')?'stock':'';
+  const extendAwb=upgradeAwb&&kind==='awb'&&heads.length===2;
+  if(extendAwb)heads.push('TrackingNumber','Shipdate','OrderNumber');
   const plan=plans.find(p=>p.kind===kind);if(!plan)continue;
   const d=parse(await zip.file(target.path).async('string')),sd=list(d,'sheetData')[0],allRows=list(sd,'row'),start=headerAt+2;
-  const body=allRows.filter(r=>Number(r.getAttribute('r'))>=start),model=body[0];
-  if(!model&&plan.rows.length===0){matched.add(kind);count++;continue;}
+  const body=allRows.filter(r=>Number(r.getAttribute('r'))>=start);let model=body[0];
+  if(extendAwb){const header=allRows.find(r=>Number(r.getAttribute('r'))===headerAt+1),base=header&&list(header,'c')[1];if(!header||!base)throw Error('AWB 樣板缺少欄位格式');for(let j=2;j<heads.length;j++){const address=XLSX.utils.encode_col(j)+(headerAt+1),cell=base.cloneNode(true);cell.setAttribute('r',address);header.appendChild(cell);setCell(d,header,address,heads[j]);}}
+  if(!model&&plan.rows.length===0){if(extendAwb){const dim=list(d,'dimension')[0];if(dim)dim.setAttribute('ref','A1:E'+(headerAt+1));zip.file(target.path,text(d));}matched.add(kind);count++;continue;}
+  if(!model&&extendAwb){model=d.createElementNS(d.documentElement.namespaceURI,'row');model.setAttribute('r',String(start));}
   if(!model)throw Error(target.name+' 缺少資料列樣式');
   if(list(d,'tablePart').length)throw Error(target.name+' 含 Excel Table，需先確認表格範圍');
   if(list(d,'mergeCell').some(c=>Number(c.getAttribute('ref').split(':')[1]?.replace(/\D/g,'')||0)>=start))throw Error(target.name+' 資料區有合併儲存格，需確認樣板');
