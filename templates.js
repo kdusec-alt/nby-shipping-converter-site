@@ -94,7 +94,14 @@ async function fill(bytes,plans,type,summary){
     // is present in the source file.
     let v=NBYEngine.val(src,headers[j],heads[j]);
     const oldCell=sheet[XLSX.utils.encode_col(j)+oldNum];
-    if(v!==''&&oldCell?.t==='n'){
+    // SAP's Time column is an Excel fraction of a day. It must not pass
+    // through date-only normalization, which silently turns every time to midnight.
+    const timeColumn=NBYEngine.key(headers[j])==='TIME'&&oldCell?.t==='n'&&oldCell.z&&XLSX.SSF.is_date(oldCell.z);
+    if(timeColumn&&v!==''){
+      if(typeof v==='number')v=((v%1)+1)%1;
+      else {const date=Object.prototype.toString.call(v)==='[object Date]'?v:new Date(v);if(!Number.isNaN(date.getTime()))v=(date.getHours()*3600000+date.getMinutes()*60000+date.getSeconds()*1000+date.getMilliseconds())/86400000;}
+    }
+    if(v!==''&&oldCell?.t==='n'&&!timeColumn){
       if(oldCell.z&&XLSX.SSF.is_date(oldCell.z)){
         const date=root.NBYCleanDate(v);if(/^\d{4}-\d{2}-\d{2}$/.test(date))v=Date.parse(date+'T00:00:00Z')/86400000+25569;
       }else if(NBYEngine.qty(v)!==null)v=NBYEngine.qty(v);
