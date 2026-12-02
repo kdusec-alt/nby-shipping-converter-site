@@ -32,6 +32,19 @@ async function fill(bytes,plans,type,summary){
  const book=parse(await zip.file('xl/workbook.xml').async('string')),rels=parse(await zip.file('xl/_rels/workbook.xml.rels').async('string'));
  const paths=new Map(list(rels,'Relationship').map(r=>[r.getAttribute('Id'),r.getAttribute('Target')]));
  const targets=list(book,'sheet').map(s=>{let path=paths.get(s.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','id'));path=path.startsWith('/')?path.slice(1):'xl/'+path.replace(/^\.\//,'');return {name:s.getAttribute('name'),path};});
+ // Older saved Data Shipping templates call the verified AWB mapping sheet
+ // Sheet4 and omit the AWB lookup from the second FC sheet. Upgrade that
+ // specific layout in the generated copy, never the saved source workbook.
+ const oldAwb=type==='data'&&!wb.Sheets.AWB&&wb.Sheets.Sheet4;
+ const awbHeaders=oldAwb?XLSX.utils.sheet_to_json(oldAwb,{header:1,raw:false,defval:''})[0]||[]:[];
+ const upgradeAwb=!!oldAwb&&NBYEngine.key(awbHeaders[0])==='ORDERNUMBER'&&NBYEngine.key(awbHeaders[1])==='CONSOLIDATIONSHIPMENTID';
+ if(upgradeAwb){
+  const sheets=list(book,'sheet'),node=sheets.find(s=>s.getAttribute('name')==='Sheet4');node.setAttribute('name','AWB');
+  // Keep local defined names associated with their original sheets when
+  // restoring the verified five-sheet order.
+  const order=['Export_WorkOrders','Export_WorkOrders (2)','ZRSD1019','MB52','AWB'];
+  if(sheets.length===order.length&&order.every(name=>sheets.some(s=>s.getAttribute('name')===name))){const old=sheets.map(s=>s.getAttribute('name'));for(const n of list(book,'definedName'))if(n.hasAttribute('localSheetId')){const index=Number(n.getAttribute('localSheetId'));if(!Number.isInteger(index)||!old[index])throw Error('無法安全更新工作表名稱範圍');n.setAttribute('localSheetId',String(order.indexOf(old[index])));}for(const view of list(book,'workbookView'))if(view.hasAttribute('activeTab')){const index=Number(view.getAttribute('activeTab'));if(Number.isInteger(index)&&old[index])view.setAttribute('activeTab',String(order.indexOf(old[index])));}const parent=node.parentNode;for(const name of order)parent.appendChild(sheets.find(s=>s.getAttribute('name')===name));}
+ }
  const matched=new Set();let count=0;
  for(const target of targets){
   const sheet=wb.Sheets[target.name],grid=XLSX.utils.sheet_to_json(sheet,{header:1,raw:false,defval:''});
@@ -69,7 +82,9 @@ async function fill(bytes,plans,type,summary){
     if(f&&!originalFormula)throw Error(target.name+' 無法安全展開共享公式');
     // SheetJS resolves shared followers to the expression for that exact row.
     // Reusing an existing row needs no formula translation.
-    const formula=f?(rowNum===oldNum?originalFormula:shift(originalFormula,rowNum-oldNum)):null;
+    let formula=f?(rowNum===oldNum?originalFormula:shift(originalFormula,rowNum-oldNum)):null;
+    if(upgradeAwb&&formula)formula=formula.replace(/(?:'Sheet4'|Sheet4)!/gi,'AWB!');
+    if(upgradeAwb&&kind==='fc'&&j===3&&keyCol===0&&NBYEngine.key(heads[j])==='AWB'&&!formula)formula=`VLOOKUP(A${rowNum},AWB!A:B,2,0)`;
     // A template may intentionally repeat a source column (e.g. Customer
     // Reference). Fall back to its original header when no distinct column
     // is present in the source file.

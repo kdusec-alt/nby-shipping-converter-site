@@ -1,5 +1,36 @@
 [
   {
+    "version": "2.1.20 Beta 3",
+    "buildId": "shipping-2.1.20-beta3",
+    "added": {
+      "zh": [],
+      "en": [],
+      "vi": []
+    },
+    "fixed": {
+      "zh": [
+        "相容已儲存的舊 Data Shipping 樣板，恢復 AWB 工作表及查詢公式。"
+      ],
+      "en": [
+        "Restore the AWB worksheet and lookup formulas when using an older saved Data Shipping template."
+      ],
+      "vi": [
+        "Khôi phục trang AWB và công thức tra cứu khi dùng mẫu Data Shipping cũ đã lưu."
+      ]
+    },
+    "limits": {
+      "zh": [
+        "仍需完整人工成品與瀏覽器端到端驗收；缺少的物流及交運資料需人工補登。"
+      ],
+      "en": [
+        "Complete manual-workbook and browser end-to-end validation remains pending; missing carrier and pickup details require manual completion."
+      ],
+      "vi": [
+        "Chưa nghiệm thu đầy đủ với báo cáo thủ công và trên trình duyệt; cần bổ sung thông tin vận chuyển và lấy hàng còn thiếu."
+      ]
+    }
+  },
+  {
     "version": "2.1.20 Beta 2",
     "buildId": "shipping-2.1.20-beta2",
     "added": {
