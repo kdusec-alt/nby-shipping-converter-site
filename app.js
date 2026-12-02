@@ -246,13 +246,16 @@
     const batchConfirmed=!!$('batchConfirm')?.checked;
     const undatedRows=rawRows.filter(row=>!dateOf(row));
     const confirmedBatchRows=batchConfirmed?undatedRows.filter(row=>norm(value(row,'Order State'))==='MANIFEST SCAN'):[];
-    const handoverEvents=readHandover(),orderSelection=NBYEngine.ordersForHandover(rawRows,handoverEvents,pickupDate);
+    const handoverEvents=readHandover(),archived=await readArchivedHandover(handoverEvents,pickupDate);
+    const handoverFc=NBYEngine.unique([...rawRows,...archived.fc]);
+    const orderSelection=NBYEngine.ordersForHandover(handoverFc,handoverEvents,pickupDate);
     const selectedData=NBYEngine.unique([...rawRows.filter(row=>dateOf(row)===reportDates.data),...undatedRows]);
     // Confirmed handovers take precedence. When pickup is unavailable, still
     // produce an editable report from this FC batch without inventing pickup.
     const confirmedIds=new Set(orderSelection.rows.map(row=>norm(value(row,'Work Order Nbr'))));
     const fallbackRows=selectedData.length?selectedData:rawRows.filter(row=>!dateOf(row));
-    const selectedOrders=NBYEngine.unique([...orderSelection.rows,...fallbackRows.filter(row=>!confirmedIds.has(norm(value(row,'Work Order Nbr'))))]);
+    // A confirmed pickup batch must not be combined with today's unconfirmed FC.
+    const selectedOrders=orderSelection.rows.length?orderSelection.rows:[];
     const selectedStatus=NBYEngine.unique([...rawRows.filter(row=>dateOf(row)&&dateOf(row)<=target),...confirmedBatchRows]);
     // Keep the original FC records in the shared pool. Orders rows contain a
     // derived Pickup Date and must not be counted as a second source record.
@@ -267,7 +270,7 @@
     const cps=cpsBooks.length===1?NBYEngine.unique(cpsSheets.flatMap(s=>s.rows.filter(row=>value(row,'Customer Reference')&&value(row,'SD Document')).map(row=>({...row,__sourceFile:s.file,__sourceSheet:s.sheet})))):[];
     const awbRows=source('AWB Map');
     const {orders,upsRows,sfRows,anomalies}=NBYEngine.reconcile({fc:NBYEngine.unique([...selectedData,...undatedRows]),sap,stock:mb52,ups,sf,awb:awbRows,td,cps,date:target,cleanDate});
-    const targetHandover=handoverEvents.filter(e=>e.confirmed===true&&e.pickupDate===pickupDate),handoverOrders=NBYEngine.reconcile({fc:rawRows,sap,stock:mb52,ups:[],sf:[],awb:[],date:target,cleanDate}).orders;
+    const targetHandover=handoverEvents.filter(e=>e.confirmed===true&&e.pickupDate===pickupDate),handoverOrders=NBYEngine.reconcile({fc:handoverFc,sap:NBYEngine.unique([...sap,...archived.sap]),stock:NBYEngine.unique([...mb52,...archived.stock]),ups:[],sf:[],awb:[],date:target,cleanDate}).orders;
     const confirmed=NBYEngine.confirmedHandover(handoverOrders.map(o=>({workOrder:o.wo,product:value(o.source,'Product Name'),pairs:o.ambiguous?null:o.pairQty})),targetHandover);
     const handover={pickupDate,complete:targetHandover.length>0&&targetHandover.every(e=>e.dayComplete===true)&&confirmed.unmatched.length===0&&confirmed.shipped.length===new Set(targetHandover.map(e=>norm(e.workOrder))).size,records:confirmed.shipped.map(o=>({...o,confirmed:true})),issues:[]};
     const add=(severity,category,key,detail)=>anomalies.push({嚴重度:severity,異常類型:category,工單或Tracking:key,說明:detail});
@@ -575,6 +578,26 @@
     request.onsuccess=()=>resolve(request.result);
     request.onerror=()=>reject(request.error);
   });
+  async function readArchivedHandover(events,pickupDate){
+    const ids=new Set(events.filter(e=>e.confirmed===true&&e.pickupDate===pickupDate).map(e=>norm(e.workOrder)).filter(Boolean));
+    const result={fc:[],sap:[],stock:[]};if(!ids.size)return result;
+    try{
+      const db=await batchDb;
+      const keys=await new Promise((resolve,reject)=>{const q=db.transaction('batch','readonly').objectStore('batch').getAllKeys();q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);});
+      const saved=await Promise.all(keys.filter(k=>typeof k==='string'&&/^date:\d{4}-\d{2}-\d{2}$/.test(k)).map(key=>new Promise((resolve,reject)=>{const q=db.transaction('batch','readonly').objectStore('batch').get(key);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);}))); 
+      for(const batch of saved){
+        const sheets=(batch?.sheets||[]).filter(s=>!s.processed);
+        const fc=sheets.filter(s=>s.kind==='Nike FC').flatMap(s=>s.rows||[]).filter(row=>ids.has(norm(value(row,'Work Order Nbr'))));
+        if(!fc.length)continue;
+        const matchedIds=new Set(fc.map(row=>norm(value(row,'Work Order Nbr'))));
+        const sap=sheets.filter(s=>s.kind==='SAP ZRSD1019').flatMap(s=>s.rows||[]).filter(row=>matchedIds.has(norm(value(row,'Customer Reference'))));
+        const docs=new Set(sap.map(row=>norm(value(row,'SD Document'))).filter(Boolean));
+        const stock=sheets.filter(s=>s.kind==='SAP MB52').flatMap(s=>s.rows||[]).filter(row=>docs.has(norm(value(row,'SD Document'))));
+        result.fc.push(...fc);result.sap.push(...sap);result.stock.push(...stock);
+      }
+    }catch(error){console.warn('Could not read archived batches',error);}
+    return result;
+  }
   async function persistRawBatch(){
     const files=state.files.filter(f=>!f.error&&f.types?.some(t=>rawKinds.has(t))&&!f.types?.some(t=>t==='人工成品'));
     const names=new Set(files.map(f=>f.name));const sheets=state.sheets.filter(s=>names.has(s.file)&&rawKinds.has(s.kind)&&!s.processed);
