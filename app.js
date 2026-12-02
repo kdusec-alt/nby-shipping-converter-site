@@ -643,12 +643,28 @@
       }catch(error){console.warn('Template read failed',type,error);state.templateErrors[type]=error.message;}
     }
   }
+  async function loadBundledTemplates(){
+    // Existing browser copies take precedence, especially the status workbook,
+    // which contains that browser's accumulated shipment history.
+    for(const type of ['orders','data','status']){
+      if(state.templates[type])continue;
+      try{
+        const name=type+'.xlsx',response=await fetch('templates/'+name,{cache:'no-cache'});
+        if(!response.ok)throw Error('HTTP '+response.status);
+        const bytes=new Uint8Array(await response.arrayBuffer());
+        if(!bytes.length)throw Error('Empty template');
+        const sheets=checkTemplate(type,{bytes});
+        if(!state.templates[type])state.templates[type]={name,bytes,sheets,storage:'bundled',read:'verified'};
+        delete state.templateErrors[type];
+      }catch(error){if(!state.templates[type])state.templateErrors[type]=String(error.message||error);}
+    }
+  }
   function renderTemplateNames(){
     document.querySelectorAll('[data-template]').forEach(input=>{
       const template=state.templates[input.dataset.template];
       input.title=template?.name||'';
       input.parentElement.querySelector('small')?.remove();
-      const label=document.createElement('small');label.textContent=template?'✓ Template Ready · '+template.name:'Template Missing';input.after(label);
+      const label=document.createElement('small');label.textContent=template?'✓ Template Ready · '+template.name:'Template Missing'+(state.templateErrors[input.dataset.template]?' · '+state.templateErrors[input.dataset.template]:'');input.after(label);
     });
   }
     function applyLanguage(next){
@@ -693,7 +709,7 @@
   document.querySelectorAll('.tab').forEach(tab=>tab.addEventListener('click',()=>{document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));tab.classList.add('active');state.activeTab=tab.dataset.tab;renderTable();}));
   ['ordersDate','dataDate','statusStart','statusEnd'].forEach(id=>$(id).value='');
   $('langToggle').addEventListener('click',()=>applyLanguage(languageOrder[(languageOrder.indexOf(language)+1)%languageOrder.length]));
-  const templatesReady=restoreTemplates().then(()=>{renderTemplateNames();}).catch(error=>console.error(error));
+  const templatesReady=restoreTemplates().then(loadBundledTemplates).then(()=>{renderTemplateNames();}).catch(error=>console.error(error));
   applyLanguage('zh');
   restoreRawBatch().then(()=>refreshSavedBatchChoices()).catch(error=>{console.warn('Raw batch restore failed',error);$('runStatus').textContent=({zh:'已儲存批次無法讀取，請檢查瀏覽器儲存空間。',en:'Could not restore the saved batch. Check browser storage.',vi:'Không thể khôi phục lô đã lưu. Hãy kiểm tra bộ nhớ trình duyệt.'})[language];});
 })();
