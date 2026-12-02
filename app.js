@@ -246,13 +246,16 @@
     const batchConfirmed=!!$('batchConfirm')?.checked;
     const undatedRows=rawRows.filter(row=>!dateOf(row));
     const confirmedBatchRows=batchConfirmed?undatedRows.filter(row=>norm(value(row,'Order State'))==='MANIFEST SCAN'):[];
-    const handoverEvents=readHandover(),orderSelection=NBYEngine.ordersForHandover(rawRows,handoverEvents,pickupDate);
+    const handoverEvents=readHandover(),archived=await readArchivedHandover(handoverEvents,pickupDate);
+    const handoverFc=NBYEngine.unique([...rawRows,...archived.fc]);
+    const orderSelection=NBYEngine.ordersForHandover(handoverFc,handoverEvents,pickupDate);
     const selectedData=NBYEngine.unique([...rawRows.filter(row=>dateOf(row)===reportDates.data),...undatedRows]);
     // Confirmed handovers take precedence. When pickup is unavailable, still
     // produce an editable report from this FC batch without inventing pickup.
     const confirmedIds=new Set(orderSelection.rows.map(row=>norm(value(row,'Work Order Nbr'))));
     const fallbackRows=selectedData.length?selectedData:rawRows.filter(row=>!dateOf(row));
-    const selectedOrders=NBYEngine.unique([...orderSelection.rows,...fallbackRows.filter(row=>!confirmedIds.has(norm(value(row,'Work Order Nbr'))))]);
+    // A confirmed pickup batch must not be combined with today's unconfirmed FC.
+    const selectedOrders=orderSelection.rows.length?orderSelection.rows:fallbackRows;
     const selectedStatus=NBYEngine.unique([...rawRows.filter(row=>dateOf(row)&&dateOf(row)<=target),...confirmedBatchRows]);
     // Keep the original FC records in the shared pool. Orders rows contain a
     // derived Pickup Date and must not be counted as a second source record.
@@ -267,7 +270,7 @@
     const cps=cpsBooks.length===1?NBYEngine.unique(cpsSheets.flatMap(s=>s.rows.filter(row=>value(row,'Customer Reference')&&value(row,'SD Document')).map(row=>({...row,__sourceFile:s.file,__sourceSheet:s.sheet})))):[];
     const awbRows=source('AWB Map');
     const {orders,upsRows,sfRows,anomalies}=NBYEngine.reconcile({fc:NBYEngine.unique([...selectedData,...undatedRows]),sap,stock:mb52,ups,sf,awb:awbRows,td,cps,date:target,cleanDate});
-    const targetHandover=handoverEvents.filter(e=>e.confirmed===true&&e.pickupDate===pickupDate),handoverOrders=NBYEngine.reconcile({fc:rawRows,sap,stock:mb52,ups:[],sf:[],awb:[],date:target,cleanDate}).orders;
+    const targetHandover=handoverEvents.filter(e=>e.confirmed===true&&e.pickupDate===pickupDate),handoverOrders=NBYEngine.reconcile({fc:handoverFc,sap:NBYEngine.unique([...sap,...archived.sap]),stock:NBYEngine.unique([...mb52,...archived.stock]),ups:[],sf:[],awb:[],date:target,cleanDate}).orders;
     const confirmed=NBYEngine.confirmedHandover(handoverOrders.map(o=>({workOrder:o.wo,product:value(o.source,'Product Name'),pairs:o.ambiguous?null:o.pairQty})),targetHandover);
     const handover={pickupDate,complete:targetHandover.length>0&&targetHandover.every(e=>e.dayComplete===true)&&confirmed.unmatched.length===0&&confirmed.shipped.length===new Set(targetHandover.map(e=>norm(e.workOrder))).size,records:confirmed.shipped.map(o=>({...o,confirmed:true})),issues:[]};
     const add=(severity,category,key,detail)=>anomalies.push({嚴重度:severity,異常類型:category,工單或Tracking:key,說明:detail});
@@ -575,6 +578,26 @@
     request.onsuccess=()=>resolve(request.result);
     request.onerror=()=>reject(request.error);
   });
+  async function readArchivedHandover(events,pickupDate){
+    const ids=new Set(events.filter(e=>e.confirmed===true&&e.pickupDate===pickupDate).map(e=>norm(e.workOrder)).filter(Boolean));
+    const result={fc:[],sap:[],stock:[]};
+    try{
+      const db=await batchDb;
+      const keys=await new Promise((resolve,reject)=>{const q=db.transaction('batch','readonly').objectStore('batch').getAllKeys();q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);});
+      const saved=await Promise.all(keys.filter(k=>typeof k==='string'&&/^date:\d{4}-\d{2}-\d{2}$/.test(k)).map(key=>new Promise((resolve,reject)=>{const q=db.transaction('batch','readonly').objectStore('batch').get(key);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);}))); 
+      for(const batch of saved){
+        const sheets=(batch?.sheets||[]).filter(s=>!s.processed);
+        const fc=sheets.filter(s=>s.kind==='Nike FC').flatMap(s=>s.rows||[]).filter(row=>!ids.size||ids.has(norm(value(row,'Work Order Nbr'))));
+        if(!fc.length)continue;
+        const matchedIds=new Set(fc.map(row=>norm(value(row,'Work Order Nbr'))));
+        const sap=sheets.filter(s=>s.kind==='SAP ZRSD1019').flatMap(s=>s.rows||[]).filter(row=>matchedIds.has(norm(value(row,'Customer Reference'))));
+        const docs=new Set(sap.map(row=>norm(value(row,'SD Document'))).filter(Boolean));
+        const stock=sheets.filter(s=>s.kind==='SAP MB52').flatMap(s=>s.rows||[]).filter(row=>docs.has(norm(value(row,'SD Document'))));
+        result.fc.push(...fc);result.sap.push(...sap);result.stock.push(...stock);
+      }
+    }catch(error){console.warn('Could not read archived batches',error);}
+    return result;
+  }
   async function persistRawBatch(){
     const files=state.files.filter(f=>!f.error&&f.types?.some(t=>rawKinds.has(t))&&!f.types?.some(t=>t==='人工成品'));
     const names=new Set(files.map(f=>f.name));const sheets=state.sheets.filter(s=>names.has(s.file)&&rawKinds.has(s.kind)&&!s.processed);
@@ -665,12 +688,41 @@
   function invalidate(){state.result=null;$('results').classList.add('hidden');status('dataChanged');}
   // Handover confirmations are explicit and remain separate from raw FC records.
   const handoverKey='nby-handover-confirmations-v1';
+  Object.assign(i18n.zh,{backupTitle:'本機資料備份與恢復',backupExport:'下載備份',backupImport:'恢復備份'});
+  Object.assign(i18n.en,{backupTitle:'Local backup and restore',backupExport:'Download backup',backupImport:'Restore backup'});
+  Object.assign(i18n.vi,{backupTitle:'Sao lưu và khôi phục cục bộ',backupExport:'Tải bản sao lưu',backupImport:'Khôi phục bản sao lưu'});
+  const backupMessage=(zh,en,vi)=>{$('backupMessage').textContent=({zh,en,vi})[language];};
+  const batchKeys=async()=>{const db=await batchDb;return await new Promise((resolve,reject)=>{const q=db.transaction('batch','readonly').objectStore('batch').getAllKeys();q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);});};
+  const batchGet=async key=>{const db=await batchDb;return await new Promise((resolve,reject)=>{const q=db.transaction('batch','readonly').objectStore('batch').get(key);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);});};
+  async function exportBackup(){
+    const zip=new JSZip(),keys=(await batchKeys()).filter(k=>k==='current'||typeof k==='string'&&/^date:\d{4}-\d{2}-\d{2}$/.test(k));
+    const batches=[];for(const key of keys){const snapshot=await batchGet(key);if(snapshot)batches.push({key,snapshot});}
+    const templates={};for(const type of ['orders','data','status']){const saved=await readTemplate(type);if(saved){checkTemplate(type,saved);templates[type]={name:saved.name};zip.file('templates/'+type+'.xlsx',new Uint8Array(saved.bytes));}}
+    zip.file('backup.json',JSON.stringify({format:'NBY-BACKUP-1',batches,templates,handover:localStorage.getItem(handoverKey),aliases:localStorage.getItem('nby-product-aliases')},(key,value)=>key==='sourceFile'?undefined:value));
+    const blob=await zip.generateAsync({type:'blob'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='NBY_Shipping_Backup.zip';a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);
+  }
+  async function importBackup(file){
+    if(state.files.length||(await batchKeys()).length||(await Promise.all(['orders','data','status'].map(readTemplate))).some(Boolean)||localStorage.getItem(handoverKey)||localStorage.getItem('nby-product-aliases'))throw Error('RESTORE_REQUIRES_EMPTY');
+    const zip=await JSZip.loadAsync(await file.arrayBuffer()),entry=zip.file('backup.json');if(!entry)throw Error('INVALID_BACKUP');
+    const data=JSON.parse(await entry.async('string'));if(data.format!=='NBY-BACKUP-1'||!Array.isArray(data.batches)||!data.templates||typeof data.templates!=='object')throw Error('INVALID_BACKUP');
+    const seen=new Set();for(const item of data.batches){if(!item||typeof item.key!=='string'||!(item.key==='current'||/^date:\d{4}-\d{2}-\d{2}$/.test(item.key))||seen.has(item.key)||!item.snapshot||!Array.isArray(item.snapshot.files)||!Array.isArray(item.snapshot.sheets))throw Error('INVALID_BACKUP');seen.add(item.key);}
+    const templates={};for(const type of ['orders','data','status'])if(data.templates[type]){const entry=zip.file('templates/'+type+'.xlsx');if(!entry)throw Error('INVALID_BACKUP');const bytes=await entry.async('uint8array');checkTemplate(type,{bytes});templates[type]={name:String(data.templates[type].name||type+'.xlsx'),bytes};}
+    if(data.handover!=null&&!Array.isArray(JSON.parse(data.handover)))throw Error('INVALID_BACKUP');if(data.aliases!=null&&(typeof JSON.parse(data.aliases)!=='object'||Array.isArray(JSON.parse(data.aliases))))throw Error('INVALID_BACKUP');
+    const db=await batchDb;await new Promise((resolve,reject)=>{const tx=db.transaction('batch','readwrite'),store=tx.objectStore('batch');for(const item of data.batches)store.put(item.snapshot,item.key);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error('RESTORE_FAILED'));});
+    for(const [type,template] of Object.entries(templates))state.templates[type]=await saveTemplate(type,template);
+    if(data.handover)localStorage.setItem(handoverKey,data.handover);if(data.aliases)localStorage.setItem('nby-product-aliases',data.aliases);
+    await restoreRawBatch();await refreshSavedBatchChoices();renderTemplateNames();renderHandover();
+  }
+  $('backupExport').addEventListener('click',()=>exportBackup().then(()=>backupMessage('已下載備份，請妥善保存。','Backup downloaded. Store it securely.','Đã tải bản sao lưu. Hãy lưu giữ an toàn.')).catch(e=>backupMessage('備份失敗：'+e.message,'Backup failed: '+e.message,'Sao lưu thất bại: '+e.message)));
+  $('backupImport').addEventListener('change',async e=>{const file=e.target.files[0];if(!file)return;try{await importBackup(file);backupMessage('備份已恢復。','Backup restored.','Đã khôi phục bản sao lưu.');}catch(error){const conflict=error.message==='RESTORE_REQUIRES_EMPTY';backupMessage(conflict?'為保護現有資料，請在空白瀏覽器恢復備份。':'恢復失敗：'+error.message,conflict?'Restore to an empty browser to protect existing data.':'Restore failed: '+error.message,conflict?'Khôi phục trên trình duyệt trống để bảo vệ dữ liệu hiện có.':'Khôi phục thất bại: '+error.message);}finally{e.target.value='';}});
   function readHandover(){const raw=localStorage.getItem(handoverKey);if(!raw)return [];const v=JSON.parse(raw);if(!Array.isArray(v))throw Error('Invalid handover ledger');return v;}
   function renderHandover(){const records=readHandover(),counts=new Map();for(const r of records)counts.set(r.pickupDate,(counts.get(r.pickupDate)||0)+1);$('handoverList').textContent=[...counts].map(([d,n])=>`${d}: ${n}`).join(' · ');if(!$('handoverDate').value&&counts.size===1)$('handoverDate').value=counts.keys().next().value;}
-  $('handoverSave').addEventListener('click',()=>{try{
+  $('handoverSave').addEventListener('click',async()=>{try{
     const day=$('handoverDate').value;if(!NBYEngine.weekEndingSaturday(day))throw Error('Invalid handover date');
-    const sheets=validSourceSheets('Nike FC').filter(s=>!s.processed),rows=sheets.flatMap(s=>s.rows),available=new Set(rows.map(r=>norm(value(r,'Work Order Nbr'))).filter(Boolean));
-    const ids=$('handoverScope').value==='all'?[...available]:[...new Set($('handoverOrders').value.split(/[\s,;]+/).map(norm).filter(Boolean))];
+    const sheets=validSourceSheets('Nike FC').filter(s=>!s.processed),rows=sheets.flatMap(s=>s.rows),currentIds=new Set(rows.map(r=>norm(value(r,'Work Order Nbr'))).filter(Boolean));
+    const ids=$('handoverScope').value==='all'?[...currentIds]:[...new Set($('handoverOrders').value.split(/[\s,;]+/).map(norm).filter(Boolean))];
+    let available=currentIds;
+    if(ids.some(id=>!currentIds.has(id))){const archived=await readArchivedHandover([],day);available=new Set([...currentIds,...archived.fc.map(r=>norm(value(r,'Work Order Nbr'))).filter(Boolean)]);}
     if(!ids.length||ids.some(id=>!available.has(id)))throw Error('Select existing FC work orders');
     const old=readHandover(),existing=new Map(old.map(r=>[norm(r.workOrder),r]));
     if(ids.some(id=>existing.has(id)&&existing.get(id).pickupDate!==day))throw Error('Work order already confirmed on another date');
