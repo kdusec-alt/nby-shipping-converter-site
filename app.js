@@ -247,8 +247,12 @@
     const undatedRows=rawRows.filter(row=>!dateOf(row));
     const confirmedBatchRows=batchConfirmed?undatedRows.filter(row=>norm(value(row,'Order State'))==='MANIFEST SCAN'):[];
     const handoverEvents=readHandover(),orderSelection=NBYEngine.ordersForHandover(rawRows,handoverEvents,pickupDate);
-    const selectedOrders=orderSelection.rows;
-    const selectedData=NBYEngine.unique([...rawRows.filter(row=>dateOf(row)===reportDates.data),...confirmedBatchRows]);
+    const selectedData=NBYEngine.unique([...rawRows.filter(row=>dateOf(row)===reportDates.data),...undatedRows]);
+    // Confirmed handovers take precedence. When pickup is unavailable, still
+    // produce an editable report from this FC batch without inventing pickup.
+    const confirmedIds=new Set(orderSelection.rows.map(row=>norm(value(row,'Work Order Nbr'))));
+    const fallbackRows=selectedData.length?selectedData:rawRows.filter(row=>!dateOf(row));
+    const selectedOrders=NBYEngine.unique([...orderSelection.rows,...fallbackRows.filter(row=>!confirmedIds.has(norm(value(row,'Work Order Nbr'))))]);
     const selectedStatus=NBYEngine.unique([...rawRows.filter(row=>dateOf(row)&&dateOf(row)<=target),...confirmedBatchRows]);
     // Keep the original FC records in the shared pool. Orders rows contain a
     // derived Pickup Date and must not be counted as a second source record.
@@ -267,8 +271,9 @@
     const confirmed=NBYEngine.confirmedHandover(handoverOrders.map(o=>({workOrder:o.wo,product:value(o.source,'Product Name'),pairs:o.ambiguous?null:o.pairQty})),targetHandover);
     const handover={pickupDate,complete:targetHandover.length>0&&targetHandover.every(e=>e.dayComplete===true)&&confirmed.unmatched.length===0&&confirmed.shipped.length===new Set(targetHandover.map(e=>norm(e.workOrder))).size,records:confirmed.shipped.map(o=>({...o,confirmed:true})),issues:[]};
     const add=(severity,category,key,detail)=>anomalies.push({嚴重度:severity,異常類型:category,工單或Tracking:key,說明:detail});
+    if(fallbackRows.some(row=>!confirmedIds.has(norm(value(row,'Work Order Nbr')))))add('中','來源未提供或未通過欄位驗證','Pickup',({zh:'部分工單的實際 Pickup 未確認；相關欄位請人工補登。',en:'Actual pickup is unconfirmed for some orders; complete the affected fields manually.',vi:'Ngày lấy hàng thực tế của một số đơn chưa được xác nhận; vui lòng bổ sung các trường liên quan.'})[language]);
     for(const kind of unresolvedSources)add('中','來源未提供或未通過欄位驗證',kind,t('chooseSourceBook',{kind}));
-    if(orderSelection.missing.length||orderSelection.ambiguous.length){add('中','Orders Update — Missing Required Source',target,`Confirmed orders missing ${orderSelection.missing.length}; ambiguous ${orderSelection.ambiguous.length}.`);selectedOrders.length=0;}
+    if(orderSelection.missing.length||orderSelection.ambiguous.length){add('中','Orders Update — Missing Required Source',target,`Confirmed orders missing ${orderSelection.missing.length}; ambiguous ${orderSelection.ambiguous.length}.`);}
     if(undatedRows.length&&!batchConfirmed)add('中','Manifest Scan Date 未提供','Nike FC',`${undatedRows.length} 筆僅執行工單及物流關聯；出貨日期和報表範圍需確認下載批次規則`);
     if(!selectedOrders.length)add('中','Orders Update — Missing Required Source',reportDates.orders,'No complete set of confirmed handover work orders for the selected pickup date.');
     selectedFc.linked=orders.filter(o=>o.sapMatch).length;selectedFc.rate=orders.length?selectedFc.linked/orders.length:0;
@@ -465,22 +470,23 @@
     const files={};
     const make=(name, sheets)=>{const wb=XLSX.utils.book_new();for(const [sheetName,rows] of sheets){const data=rows?.length?rows:[{'Status':'No rows','Note':'No matching source rows were imported'}];const ws=XLSX.utils.json_to_sheet(data,{header:headersOf(data)});ws['!freeze']={xSplit:0,ySplit:1};if(ws['!ref'])ws['!autofilter']={ref:ws['!ref']};XLSX.utils.book_append_sheet(wb,ws,sheetName.slice(0,31));}files[name]=XLSX.write(wb,{bookType:'xlsx',type:'array',cellStyles:true});};
     if(orderRows.length)make(outputNames[0],[['Orders Update',orderRows]]);
-    if(dataRows.length&&r.counts.sap>0&&r.counts.mb52>0)make(outputNames[1],[['Data Shipping',dataRows]]);
-    if(computedDates.length||r.handover?.complete)make(outputNames[2],[['Summary',statusSummary],['Detail shipment',statusDetail]]);
+    if(dataRows.length)make(outputNames[1],[['Data Shipping',dataRows]]);
+    if(state.templates.status)make(outputNames[2],[['Summary',statusSummary],['Detail shipment',statusDetail]]);
     if(upsRaw.length)make(outputNames[3],[['UPS Reconciliation',upsExport],['Tracking Summary',englishRows(r.upsRows)]]);
     if(sfExport.length)make(outputNames[4],[['SF Baozun Reconciliation',sfExport]]);
     if(r.counts.manualFiles>0)make(outputNames[6],[['Golden Sample Differences',goldenDifferences],['Comparison Summary',englishRows(r.manual.summaries.map(({details,...x})=>x))]]);
     r.templateStatus=[];
     for(const [type,name,plans] of [
       ['orders',outputNames[0],[{kind:'fc',rows:orderRows}]],
-      ['data',outputNames[1],[{kind:'fc',rows:dataRows},{kind:'sap',rows:state.sheets.filter(s=>s.kind==='SAP ZRSD1019'&&(!r.sourceDecisions?.['SAP ZRSD1019']?.selected||s.file===r.sourceDecisions['SAP ZRSD1019'].selected)).flatMap(s=>s.rows)},{kind:'stock',rows:state.sheets.filter(s=>s.kind==='SAP MB52'&&(!r.sourceDecisions?.['SAP MB52']?.selected||s.file===r.sourceDecisions['SAP MB52'].selected)).flatMap(s=>s.rows)},{kind:'awb',rows:NBYEngine.unique(r.orders.filter(o=>o.awb).flatMap(o=>[...(r.awbRows||[]).filter(x=>norm(value(x,'OrderNumber'))===o.wo&&norm(value(x,'ConsolidationShipmentId'))===norm(o.awb)&&(!value(x,'TrackingNumber')||norm(value(x,'TrackingNumber'))===o.track)),...(o.tdRows||[]).filter(x=>norm(value(x,'ConsolidationShipmentId'))===norm(o.awb))]))}]],
+      ['data',outputNames[1],[{kind:'fc',rows:dataRows},{kind:'sap',rows:validSourceSheets('SAP ZRSD1019').filter(s=>r.sourceDecisions?.['SAP ZRSD1019']?.selected&&s.file===r.sourceDecisions['SAP ZRSD1019'].selected).flatMap(s=>s.rows)},{kind:'stock',rows:validSourceSheets('SAP MB52').filter(s=>r.sourceDecisions?.['SAP MB52']?.selected&&s.file===r.sourceDecisions['SAP MB52'].selected).flatMap(s=>s.rows)},{kind:'awb',rows:NBYEngine.unique(r.orders.filter(o=>o.awb).flatMap(o=>[...(r.awbRows||[]).filter(x=>norm(value(x,'OrderNumber'))===o.wo&&norm(value(x,'ConsolidationShipmentId'))===norm(o.awb)&&(!value(x,'TrackingNumber')||norm(value(x,'TrackingNumber'))===o.track)),...(o.tdRows||[]).filter(x=>norm(value(x,'ConsolidationShipmentId'))===norm(o.awb))]))}]],
       ['status',outputNames[2],[]]
     ]){
       const template=state.templates[type];
       if(!files[name]){r.templateStatus.push(name+'：缺少必要來源或沒有符合資料列');continue;}
       if(template){try{if(type==='status'){let bytes=template.bytes;let productAliases={};try{productAliases=JSON.parse(localStorage.getItem('nby-product-aliases')||'{}');}catch(error){console.warn(error);}
-        const resolveProduct=async(name,existing)=>{const question={zh:'找不到型體「'+name+'」。輸入既有報表中的完整型體名稱以建立對照，或輸入 NEW 新增型體。取消後保留待確認，報表仍會產生。',en:'Product '+name+' not found. Enter an exact existing product name to map, or NEW to add. Cancel to leave this product pending and continue.',vi:'Không tìm thấy '+name+'. Nhập tên sản phẩm hiện có để đối chiếu hoặc NEW để thêm. Hủy để chờ xác nhận và tiếp tục tạo báo cáo.'}[language];const answer=window.prompt(question+"\n\n"+existing.join("\n"));if(answer==null||!answer.trim())return null;if(answer.trim().toUpperCase()==='NEW')return {action:'add'};return {action:'map',target:answer.trim()};};
-        for(const date of computedDates){const verifiedPairs=pairCount(totalDateOrders.get(date),date);const products=[...productDateOrders.values()].filter(x=>x.date===date).map(x=>({product:x.product,count:x.workOrders.size}));bytes=await NBYTemplates.fill(bytes,plans,type,{date,products,verifiedPairs,productAliases,resolveProduct,pendingMappings});}if(r.handover?.complete){try{bytes=await NBYTemplates.fill(bytes,plans,type,{date:r.handover.pickupDate,products:[],verifiedPairs:null,productAliases,pendingMappings,confirmedHandover:r.handover,handoverIssues:r.handover.issues});}catch(error){r.handover.issues.push({date:r.handover.pickupDate,reason:error.message});}}if(!computedDates.length&&!r.handover?.complete)throw Error('所選期間沒有 FC 出貨列可更新');files[name]=bytes;localStorage.setItem('nby-product-aliases',JSON.stringify(productAliases));const updated={...template,bytes:new Uint8Array(bytes)};try{state.templates[type]=await saveTemplate(type,updated);}catch(error){console.warn('Shipping history could not be saved',error);r.templateStatus.push(name+'：未能儲存歷史至瀏覽器 '+error.message);}}else files[name]=await NBYTemplates.fill(template.bytes,plans,type,{});r.templateStatus.push(name+'：原樣板格式');}catch(e){delete files[name];r.templateStatus.push(name+'：未輸出，'+e.message);}}
+        // Unknown products remain pending; do not interrupt the three outputs.
+        const resolveProduct=async()=>null;
+        for(const date of computedDates){const verifiedPairs=pairCount(totalDateOrders.get(date),date);const products=[...productDateOrders.values()].filter(x=>x.date===date).map(x=>({product:x.product,count:x.workOrders.size}));try{bytes=await NBYTemplates.fill(bytes,plans,type,{date,products,verifiedPairs,productAliases,resolveProduct,pendingMappings});}catch(error){r.handover.issues.push({date,reason:error.message});}}if(r.handover?.complete){try{bytes=await NBYTemplates.fill(bytes,plans,type,{date:r.handover.pickupDate,products:[],verifiedPairs:null,productAliases,pendingMappings,confirmedHandover:r.handover,handoverIssues:r.handover.issues});}catch(error){r.handover.issues.push({date:r.handover.pickupDate,reason:error.message});}}files[name]=bytes;localStorage.setItem('nby-product-aliases',JSON.stringify(productAliases));const updated={...template,bytes:new Uint8Array(bytes)};try{state.templates[type]=await saveTemplate(type,updated);}catch(error){console.warn('Shipping history could not be saved',error);r.templateStatus.push(name+'：未能儲存歷史至瀏覽器 '+error.message);}}else files[name]=await NBYTemplates.fill(template.bytes,plans,type,{});r.templateStatus.push(name+'：原樣板格式');}catch(e){delete files[name];r.templateStatus.push(name+'：未輸出，'+e.message);}}
       else {delete files[name];r.templateStatus.push(name+'：未載入樣板，無法產出正式報表'+(state.templateErrors[type]?'；'+state.templateErrors[type]:''));}
     }
     if(pendingMappings.length)r.templateStatus.push(({zh:'Shipping Status：待確認型體對照 ',en:'Shipping Status: product mappings pending review ',vi:'Shipping Status: số đối chiếu mẫu giày chờ xác nhận '})[language]+pendingMappings.length);
@@ -510,8 +516,8 @@
     const reportState=(name,ready)=>{const official=!!files[name],draft=!!files['DRAFT '+name];return !ready?'Missing Required Source':official?'Generated – Pending Validation':draft?'Generated – Draft Pending Validation':'Failed'};
     r.reportStatus=[
       {name:'Orders Update',state:reportState(outputNames[0],orderRows.length>0)},
-      {name:'Data Shipping',state:reportState(outputNames[1],dataRows.length>0&&r.counts.sap>0&&r.counts.mb52>0)},
-      {name:'Shipping Status',state:files[outputNames[2]]&&(r.handover?.issues?.length||pendingMappings.length)?'Generated – Pending Review':reportState(outputNames[2],computedDates.length>0||!!r.handover?.complete)},
+      {name:'Data Shipping',state:reportState(outputNames[1],dataRows.length>0)},
+      {name:'Shipping Status',state:files[outputNames[2]]&&(r.handover?.issues?.length||pendingMappings.length)?'Generated – Pending Review':reportState(outputNames[2],!!state.templates.status)},
       {name:'UPS Reconciliation',state:reportState(outputNames[3],upsRaw.length>0)},
       {name:'SF Baozun Reconciliation',state:reportState(outputNames[4],sfExport.length>0)},
       {name:'Exception Report',state:'Generated – Pending Review'},

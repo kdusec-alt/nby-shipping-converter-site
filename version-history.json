@@ -1,5 +1,39 @@
 [
   {
+    "version": "2.1.20 Beta 2",
+    "buildId": "shipping-2.1.20-beta2",
+    "added": {
+      "zh": [],
+      "en": [],
+      "vi": []
+    },
+    "fixed": {
+      "zh": [
+        "缺少物流來源或已確認交運時仍可產出報表，待補資料保留空白。",
+        "保留 Data Shipping AWB 公式及工作表；未確認型體維持待處理。"
+      ],
+      "en": [
+        "Reports can be generated when carrier sources or confirmed pickup are missing; unavailable values remain blank.",
+        "Preserve Data Shipping AWB formulas and worksheets; unmapped products remain pending."
+      ],
+      "vi": [
+        "Có thể tạo báo cáo khi thiếu nguồn vận chuyển hoặc ngày lấy hàng đã xác nhận; các giá trị thiếu để trống.",
+        "Giữ công thức AWB và các trang tính Data Shipping; mẫu chưa đối chiếu tiếp tục chờ xác nhận."
+      ]
+    },
+    "limits": {
+      "zh": [
+        "仍需完整 Golden Sample 及實際瀏覽器驗收；未確認的 AWB、Pickup 和型體需人工補登或確認。"
+      ],
+      "en": [
+        "Full Golden Sample and browser validation are pending; unconfirmed AWB, pickup and product mappings require manual review."
+      ],
+      "vi": [
+        "Chưa nghiệm thu đầy đủ Golden Sample và trình duyệt; cần bổ sung hoặc xác nhận AWB, ngày lấy hàng và đối chiếu mẫu."
+      ]
+    }
+  },
+  {
     "version": "2.1.20 Beta",
     "buildId": "shipping-2.1.20-beta1",
     "added": {

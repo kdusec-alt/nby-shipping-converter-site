@@ -25,7 +25,7 @@ function setStatusCell(d,row,address,v){
 }
 function shift(formula,delta){
  // Only shift row references outside quoted strings; absolute rows remain fixed.
- return formula.split(/("(?:[^"]|"")*")/).map((s,i)=>i%2?s:s.replace(/(\$?[A-Z]{1,3})(\$?)([1-9]\d*)\b/g,(m,c,a,r)=>a?m:c+(Number(r)+delta))).join('');
+ return formula.split(/("(?:[^"]|"")*"|'(?:[^']|'')*')/).map((s,i)=>i%2?s:s.replace(/(?<![A-Za-z0-9_.])(\$?[A-Z]{1,3})(\$?)([1-9]\d*)\b/g,(m,c,a,r)=>a?m:c+(Number(r)+delta))).join('');
 }
 async function fill(bytes,plans,type,summary){
  const zip=await JSZip.loadAsync(bytes),wb=XLSX.read(bytes,{type:'array',cellFormula:true,cellNF:true});
@@ -67,9 +67,13 @@ async function fill(bytes,plans,type,summary){
     if(formulaType&&formulaType!=='shared'&&formulaType!=='normal')throw Error(target.name+' 有未支援的陣列或特殊公式');
     const originalFormula=formulaType==='shared'?sheet[XLSX.utils.encode_col(j)+oldNum]?.f:f?.textContent;
     if(f&&!originalFormula)throw Error(target.name+' 無法安全展開共享公式');
-    if(formulaType==='shared'&&!/^\$?[A-Z]{1,3}\$?[1-9]\d*$/i.test(originalFormula.trim()))throw Error(target.name+' 共享公式結構尚未驗證');
-    const formula=f?shift(originalFormula,rowNum-oldNum):null;
-    let v=NBYEngine.val(src,headers[j]);
+    // SheetJS resolves shared followers to the expression for that exact row.
+    // Reusing an existing row needs no formula translation.
+    const formula=f?(rowNum===oldNum?originalFormula:shift(originalFormula,rowNum-oldNum)):null;
+    // A template may intentionally repeat a source column (e.g. Customer
+    // Reference). Fall back to its original header when no distinct column
+    // is present in the source file.
+    let v=NBYEngine.val(src,headers[j],heads[j]);
     const oldCell=sheet[XLSX.utils.encode_col(j)+oldNum];
     if(v!==''&&oldCell?.t==='n'){
       if(oldCell.z&&XLSX.SSF.is_date(oldCell.z)){
